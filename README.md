@@ -10,8 +10,8 @@
 |---|---|---|
 | M0 | 环境搭建：Isaac Sim 5.1 容器 + Isaac Lab 2.3.2；Go2 预训练策略在 InteriorGS 场景中行走，头部 RGB + 深度 | ✅ 完成 |
 | M1 | ROS 2 接口：`/cmd_vel` 控制，发布 odom / TF / 相机 / 深度 / 激光，像真机一样用 | ✅ 基本完成 |
-| M2 | 建图与定位：基于 RGB-D / 激光的 SLAM，在场景中自主探索 | 计划 |
-| M3 | 空间记忆：语义地图 / 物体记忆（结合 InteriorGS labels 做评测） | 计划 |
+| M2 | 认物 + 空间记忆（真值位姿）：开放词汇检测 + 3D 语义记忆 + 按房间探索 + 对比 labels 评测 | ✅ 基线完成（见 docs/m2/） |
+| M3 | 导航与建图：可靠的室内导航（不卡住）、SLAM 替代真值位姿 | 计划 |
 | M4 | 寻物：给定物体名称，利用空间记忆规划并找到物体 | 计划 |
 | M5 | 变化环境：物体被移动后记忆的更新与重新寻找 | 计划 |
 | M6 | 向真机 / 其他子项目迁移 | 计划 |
@@ -49,6 +49,11 @@ M1：ROS 2 桥（宿主机用 Jazzy 直接看到话题）
 ```bash
 sim/run_in_isaaclab.sh sim/go2_ros2_bridge.py --scene 840873            # 一直运行；--duration 秒数, --record outputs/xx.mp4
 source /opt/ros/jazzy/setup.bash && python3 scripts/ros2_drive_test.py   # 另一个终端：发 /cmd_vel，打印 /odom
+```
+
+M2：认物 + 空间记忆（宿主机 uv 环境：`uv venv --python /usr/bin/python3.12 .venv && uv pip install --python .venv/bin/python torch torchvision transformers accelerate pillow scipy opencv-python-headless matplotlib pyyaml imageio imageio-ffmpeg`）
+```bash
+scripts/run_m2.sh 0016_840873    # 仿真 + 感知/记忆节点 + 按房间探索 + 评测，结果在 outputs/m2/840873/
 ```
 
 使用的场景（InteriorGS id → SAGE id）：0010_840154、0013_840910、0016_840873、0019_840447（均为多房间住宅）。

@@ -2,7 +2,9 @@
 """Evaluate a SemanticMap3D memory against InteriorGS labels.json.
 
 GT objects: labels.json boxes whose label maps to one of our classes; annotation frame -> world: xy -> -xy.
-Matching: per class, Hungarian assignment on 3D center distance; a match counts if distance <= threshold.
+Matching: per class, Hungarian assignment on 3D center distance; a match counts if distance <= threshold
+(0.5 m, 1.0 m), or for "box" if the predicted center lies inside the GT footprint grown by 0.25 m (fairer for
+large objects such as beds and wardrobes, whose GT center is far from any visible surface).
 Reports per-class precision / recall at 0.5 m and 1.0 m, plus "seen recall" (only GT objects that were actually
 in view during the run: center inside a keyframe image, within 4 m, not occluded according to that keyframe's depth).
 
@@ -27,7 +29,7 @@ GT_MAP = {
                 "dresser", "bookshelf"},
     "tv": {"tv"},
     "plant": {"plant", "flowerpot"},
-    "lamp": {"table lamp", "floor lamp"},
+    "lamp": {"table lamp", "floor lamp", "chandelier", "wall lamp", "ceiling lamp"},
     "toilet": {"toilet"},
     "refrigerator": {"refrigerator"},
     "washing_machine": {"washing_machine", "washing machine"},
@@ -73,9 +75,20 @@ def seen_mask(gt, kf_path, max_range=4.0):
     return seen
 
 
+def _box_dist(p, g, margin=0.25):
+    """0 if the predicted center lies inside the GT box (grown by margin in x/y), else a large number."""
+    d = np.abs(p["center"][:2] - g["center"][:2]) - (g["extent"][:2] / 2 + margin)
+    return 0.0 if np.all(d <= 0) else 1e3
+
+
 def match(preds, gts, thr):
+    """thr = float: center distance (m); thr = "box": predicted center inside the GT footprint (+0.25 m)."""
     if not preds or not gts:
         return []
+    if thr == "box":
+        C = np.array([[_box_dist(p, g) + 1e-3 * np.linalg.norm(p["center"] - g["center"]) for g in gts] for p in preds])
+        r, c = linear_sum_assignment(C)
+        return [(i, j, float(np.linalg.norm(preds[i]["center"] - gts[j]["center"]))) for i, j in zip(r, c) if C[i, j] < 1.0]
     C = np.array([[np.linalg.norm(p["center"] - g["center"]) for g in gts] for p in preds])
     r, c = linear_sum_assignment(C)
     return [(i, j, C[i, j]) for i, j in zip(r, c) if C[i, j] <= thr]
@@ -102,7 +115,7 @@ def evaluate(mem_path, labels_path, kf_path=None, confirmed_only=True):
         if not P and not G:
             continue
         row = dict(cls=cls, n_pred=len(P), n_gt=len(G), n_gt_seen=len(Gs))
-        for thr in (0.5, 1.0):
+        for thr in (0.5, 1.0, "box"):
             m = match(P, G, thr)
             ms = match(P, Gs, thr)
             row[f"tp@{thr}"] = len(m)
@@ -117,7 +130,7 @@ def evaluate(mem_path, labels_path, kf_path=None, confirmed_only=True):
         tot["n_gt_seen"] += len(Gs)
         rows.append(row)
     summary = {}
-    for thr in (0.5, 1.0):
+    for thr in (0.5, 1.0, "box"):
         summary[f"prec@{thr}"] = tot[f"tp@{thr}"] / tot["n_pred"] if tot["n_pred"] else None
         summary[f"rec@{thr}"] = tot[f"tp@{thr}"] / tot["n_gt"] if tot["n_gt"] else None
         summary[f"rec_seen@{thr}"] = tot[f"tp_seen@{thr}"] / tot["n_gt_seen"] if tot["n_gt_seen"] else None
@@ -139,15 +152,16 @@ def main():
     ap.add_argument("--out", default=None, help="write metrics json + top-down png with this prefix")
     a = ap.parse_args()
     rows, summary, preds, gt = evaluate(a.mem, a.labels, a.keyframes)
-    print(f"{'class':>16} {'pred':>4} {'gt':>3} {'seen':>4} | {'P@0.5':>5} {'R@0.5':>5} {'Rseen':>5} {'err':>5} | "
-          f"{'P@1.0':>5} {'R@1.0':>5} {'Rseen':>5} {'err':>5}")
-    for r in rows:
-        print(f"{r['cls']:>16} {r['n_pred']:4d} {r['n_gt']:3d} {r['n_gt_seen']:4d} | {fmt(r['prec@0.5'])} {fmt(r['rec@0.5'])} "
-              f"{fmt(r['rec_seen@0.5'])} {fmt(r['err@0.5'], False)} | {fmt(r['prec@1.0'])} {fmt(r['rec@1.0'])} "
-              f"{fmt(r['rec_seen@1.0'])} {fmt(r['err@1.0'], False)}")
-    print(f"{'ALL':>16} {summary['n_pred']:4d} {summary['n_gt']:3d} {summary['n_gt_seen']:4d} | {fmt(summary['prec@0.5'])} "
-          f"{fmt(summary['rec@0.5'])} {fmt(summary['rec_seen@0.5'])}       | {fmt(summary['prec@1.0'])} "
-          f"{fmt(summary['rec@1.0'])} {fmt(summary['rec_seen@1.0'])}")
+    hdr = f"{'class':>16} {'pred':>4} {'gt':>3} {'seen':>4}"
+    for thr in (0.5, 1.0, "box"):
+        hdr += f" | {'P@' + str(thr):>6} {'R':>5} {'Rseen':>5} {'err':>5}"
+    print(hdr)
+    for r in rows + [dict(cls="ALL", **summary)]:
+        line = f"{r['cls']:>16} {r['n_pred']:4d} {r['n_gt']:3d} {r['n_gt_seen']:4d}"
+        for thr in (0.5, 1.0, "box"):
+            line += (f" | {fmt(r.get(f'prec@{thr}')):>6} {fmt(r.get(f'rec@{thr}'))} {fmt(r.get(f'rec_seen@{thr}'))} "
+                     f"{fmt(r.get(f'err@{thr}'), False)}")
+        print(line)
     if a.out:
         json.dump(dict(rows=rows, summary=summary), open(a.out + "_metrics.json", "w"), indent=1)
         plot_topdown(preds, gt, a.keyframes, a.out + "_topdown.png")

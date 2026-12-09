@@ -1,0 +1,311 @@
+[
+ {
+  "id": 1,
+  "label": "chair",
+  "state": "CONFIRMED",
+  "confidence": 0.734,
+  "center": [
+   -0.473,
+   -0.259,
+   0.491
+  ],
+  "extent": [
+   0.984,
+   0.657,
+   0.695
+  ],
+  "support": "floor",
+  "hits": 962,
+  "n_obs": 40,
+  "n_views": 1,
+  "first_seen": 3.54,
+  "last_seen": 234.48,
+  "class_votes": {
+   "table": 134.888,
+   "chair": 373.513,
+   "cabinet": 0.361
+  }
+ },
+ {
+  "id": 2,
+  "label": "sofa",
+  "state": "CONFIRMED",
+  "confidence": 0.95,
+  "center": [
+   0.282,
+   1.617,
+   0.388
+  ],
+  "extent": [
+   0.274,
+   0.985,
+   0.584
+  ],
+  "support": "floor",
+  "hits": 179,
+  "n_obs": 40,
+  "n_views": 2,
+  "first_seen": 3.54,
+  "last_seen": 183.48,
+  "class_votes": {
+   "sofa": 115.884,
+   "bed": 3.557,
+   "toilet": 2.585
+  }
+ },
+ {
+  "id": 3,
+  "label": "plant",
+  "state": "CONFIRMED",
+  "confidence": 0.998,
+  "center": [
+   0.421,
+   -1.614,
+   1.151
+  ],
+  "extent": [
+   0.179,
+   0.704,
+   0.341
+  ],
+  "support": "elevated",
+  "hits": 252,
+  "n_obs": 40,
+  "n_views": 1,
+  "first_seen": 3.54,
+  "last_seen": 228.54,
+  "class_votes": {
+   "plant": 155.766,
+   "cabinet": 0.353
+  }
+ },
+ {
+  "id": 4,
+  "label": "plant",
+  "state": "CONFIRMED",
+  "confidence": 1.0,
+  "center": [
+   0.989,
+   3.808,
+   0.974
+  ],
+  "extent": [
+   0.794,
+   0.705,
+   0.674
+  ],
+  "support": "on chair #6",
+  "hits": 6,
+  "n_obs": 6,
+  "n_views": 3,
+  "first_seen": 5.4,
+  "last_seen": 21.6,
+  "class_votes": {
+   "plant": 3.691
+  }
+ },
+ {
+  "id": 6,
+  "label": "chair",
+  "state": "CONFIRMED",
+  "confidence": 0.671,
+  "center": [
+   0.924,
+   3.809,
+   0.275
+  ],
+  "extent": [
+   0.845,
+   0.613,
+   0.707
+  ],
+  "support": "floor",
+  "hits": 12,
+  "n_obs": 12,
+  "n_views": 2,
+  "first_seen": 5.94,
+  "last_seen": 21.6,
+  "class_votes": {
+   "chair": 3.36,
+   "table": 1.648
+  }
+ },
+ {
+  "id": 7,
+  "label": "plant",
+  "state": "CONFIRMED",
+  "confidence": 0.836,
+  "center": [
+   0.998,
+   5.028,
+   0.519
+  ],
+  "extent": [
+   0.601,
+   0.878,
+   1.041
+  ],
+  "support": "floor",
+  "hits": 41,
+  "n_obs": 40,
+  "n_views": 4,
+  "first_seen": 6.48,
+  "last_seen": 23.34,
+  "class_votes": {
+   "plant": 16.274,
+   "cabinet": 3.184
+  }
+ },
+ {
+  "id": 10,
+  "label": "cabinet",
+  "state": "CONFIRMED",
+  "confidence": 1.0,
+  "center": [
+   0.985,
+   5.337,
+   0.497
+  ],
+  "extent": [
+   0.603,
+   0.686,
+   1.101
+  ],
+  "support": "floor",
+  "hits": 3,
+  "n_obs": 3,
+  "n_views": 2,
+  "first_seen": 8.64,
+  "last_seen": 23.34,
+  "class_votes": {
+   "cabinet": 1.406
+  }
+ },
+ {
+  "id": 11,
+  "label": "washing_machine",
+  "state": "CONFIRMED",
+  "confidence": 0.854,
+  "center": [
+   -1.526,
+   5.049,
+   0.468
+  ],
+  "extent": [
+   0.136,
+   0.967,
+   0.951
+  ],
+  "support": "floor",
+  "hits": 17,
+  "n_obs": 17,
+  "n_views": 4,
+  "first_seen": 10.26,
+  "last_seen": 26.58,
+  "class_votes": {
+   "washing_machine": 6.339,
+   "cabinet": 0.718,
+   "bed": 0.362
+  }
+ },
+ {
+  "id": 20,
+  "label": "cabinet",
+  "state": "CONFIRMED",
+  "confidence": 1.0,
+  "center": [
+   -1.944,
+   0.553,
+   1.41
+  ],
+  "extent": [
+   0.133,
+   0.137,
+   1.53
+  ],
+  "support": "elevated",
+  "hits": 265,
+  "n_obs": 40,
+  "n_views": 2,
+  "first_seen": 31.44,
+  "last_seen": 234.48,
+  "class_votes": {
+   "cabinet": 104.02
+  }
+ },
+ {
+  "id": 36,
+  "label": "table",
+  "state": "CONFIRMED",
+  "confidence": 1.0,
+  "center": [
+   -0.45,
+   -0.281,
+   0.444
+  ],
+  "extent": [
+   1.146,
+   0.631,
+   0.623
+  ],
+  "support": "floor",
+  "hits": 144,
+  "n_obs": 40,
+  "n_views": 1,
+  "first_seen": 152.16,
+  "last_seen": 234.48,
+  "class_votes": {
+   "table": 74.943
+  }
+ },
+ {
+  "id": 45,
+  "label": "lamp",
+  "state": "TENTATIVE",
+  "confidence": 1.0,
+  "center": [
+   -0.441,
+   -1.578,
+   1.768
+  ],
+  "extent": [
+   1.166,
+   2.261,
+   0.353
+  ],
+  "support": "wall/hanging",
+  "hits": 1,
+  "n_obs": 1,
+  "n_views": 1,
+  "first_seen": 224.22,
+  "last_seen": 224.22,
+  "class_votes": {
+   "lamp": 0.367
+  }
+ },
+ {
+  "id": 47,
+  "label": "lamp",
+  "state": "TENTATIVE",
+  "confidence": 1.0,
+  "center": [
+   -0.518,
+   -0.907,
+   2.399
+  ],
+  "extent": [
+   0.399,
+   0.685,
+   0.071
+  ],
+  "support": "wall/hanging",
+  "hits": 1,
+  "n_obs": 1,
+  "n_views": 1,
+  "first_seen": 229.08,
+  "last_seen": 229.08,
+  "class_votes": {
+   "lamp": 0.355
+  }
+ }
+]

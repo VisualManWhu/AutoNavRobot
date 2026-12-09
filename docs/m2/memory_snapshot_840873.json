@@ -1,0 +1,823 @@
+[
+ {
+  "id": 3,
+  "label": "cabinet",
+  "state": "CONFIRMED",
+  "confidence": 0.677,
+  "center": [
+   -1.69,
+   -0.973,
+   1.353
+  ],
+  "extent": [
+   0.476,
+   0.869,
+   2.552
+  ],
+  "support": "floor",
+  "hits": 27,
+  "n_obs": 27,
+  "n_views": 11,
+  "first_seen": 3.9,
+  "last_seen": 151.08,
+  "class_votes": {
+   "cabinet": 7.33,
+   "lamp": 3.112,
+   "sofa": 0.382
+  }
+ },
+ {
+  "id": 4,
+  "label": "chair",
+  "state": "CONFIRMED",
+  "confidence": 0.446,
+  "center": [
+   1.45,
+   -1.711,
+   0.396
+  ],
+  "extent": [
+   1.777,
+   0.857,
+   1.053
+  ],
+  "support": "floor",
+  "hits": 13,
+  "n_obs": 13,
+  "n_views": 7,
+  "first_seen": 5.52,
+  "last_seen": 157.02,
+  "class_votes": {
+   "plant": 1.345,
+   "refrigerator": 0.827,
+   "chair": 2.399,
+   "cabinet": 0.814
+  }
+ },
+ {
+  "id": 6,
+  "label": "table",
+  "state": "CONFIRMED",
+  "confidence": 0.679,
+  "center": [
+   3.24,
+   -2.13,
+   0.353
+  ],
+  "extent": [
+   5.107,
+   1.871,
+   0.862
+  ],
+  "support": "floor",
+  "hits": 36,
+  "n_obs": 36,
+  "n_views": 16,
+  "first_seen": 6.06,
+  "last_seen": 165.12,
+  "class_votes": {
+   "table": 13.56,
+   "sofa": 0.374,
+   "chair": 5.223,
+   "plant": 0.803
+  }
+ },
+ {
+  "id": 8,
+  "label": "plant",
+  "state": "CONFIRMED",
+  "confidence": 0.779,
+  "center": [
+   3.78,
+   -3.234,
+   1.131
+  ],
+  "extent": [
+   0.374,
+   0.309,
+   0.8
+  ],
+  "support": "elevated",
+  "hits": 4,
+  "n_obs": 4,
+  "n_views": 4,
+  "first_seen": 7.14,
+  "last_seen": 8.76,
+  "class_votes": {
+   "cabinet": 0.398,
+   "plant": 1.4
+  }
+ },
+ {
+  "id": 9,
+  "label": "chair",
+  "state": "CONFIRMED",
+  "confidence": 0.555,
+  "center": [
+   4.244,
+   -2.62,
+   0.868
+  ],
+  "extent": [
+   1.3,
+   1.434,
+   1.754
+  ],
+  "support": "floor",
+  "hits": 16,
+  "n_obs": 16,
+  "n_views": 8,
+  "first_seen": 7.68,
+  "last_seen": 160.8,
+  "class_votes": {
+   "bed": 0.539,
+   "cabinet": 2.885,
+   "chair": 4.278
+  }
+ },
+ {
+  "id": 11,
+  "label": "lamp",
+  "state": "CONFIRMED",
+  "confidence": 0.63,
+  "center": [
+   4.907,
+   -2.261,
+   1.766
+  ],
+  "extent": [
+   1.383,
+   0.928,
+   2.591
+  ],
+  "support": "elevated",
+  "hits": 39,
+  "n_obs": 39,
+  "n_views": 13,
+  "first_seen": 8.22,
+  "last_seen": 161.34,
+  "class_votes": {
+   "lamp": 11.224,
+   "plant": 3.472,
+   "chair": 3.133
+  }
+ },
+ {
+  "id": 12,
+  "label": "chair",
+  "state": "CONFIRMED",
+  "confidence": 0.888,
+  "center": [
+   4.333,
+   -1.479,
+   0.372
+  ],
+  "extent": [
+   1.443,
+   0.584,
+   0.863
+  ],
+  "support": "floor",
+  "hits": 32,
+  "n_obs": 32,
+  "n_views": 15,
+  "first_seen": 8.22,
+  "last_seen": 161.88,
+  "class_votes": {
+   "table": 1.706,
+   "chair": 13.461
+  }
+ },
+ {
+  "id": 13,
+  "label": "sofa",
+  "state": "CONFIRMED",
+  "confidence": 0.901,
+  "center": [
+   4.345,
+   0.735,
+   0.173
+  ],
+  "extent": [
+   0.264,
+   1.009,
+   0.493
+  ],
+  "support": "floor",
+  "hits": 86,
+  "n_obs": 40,
+  "n_views": 2,
+  "first_seen": 9.3,
+  "last_seen": 194.28,
+  "class_votes": {
+   "sofa": 39.532,
+   "chair": 1.098,
+   "table": 0.394,
+   "bed": 2.834
+  }
+ },
+ {
+  "id": 17,
+  "label": "table",
+  "state": "CONFIRMED",
+  "confidence": 0.61,
+  "center": [
+   3.727,
+   0.836,
+   0.128
+  ],
+  "extent": [
+   0.209,
+   0.612,
+   0.366
+  ],
+  "support": "floor",
+  "hits": 67,
+  "n_obs": 40,
+  "n_views": 2,
+  "first_seen": 10.38,
+  "last_seen": 194.28,
+  "class_votes": {
+   "plant": 0.555,
+   "table": 17.102,
+   "bed": 3.542,
+   "chair": 1.617,
+   "sofa": 4.03,
+   "lamp": 0.445,
+   "toilet": 0.767
+  }
+ },
+ {
+  "id": 19,
+  "label": "lamp",
+  "state": "CONFIRMED",
+  "confidence": 0.667,
+  "center": [
+   5.091,
+   2.392,
+   1.292
+  ],
+  "extent": [
+   0.764,
+   1.154,
+   1.454
+  ],
+  "support": "elevated",
+  "hits": 116,
+  "n_obs": 40,
+  "n_views": 1,
+  "first_seen": 10.92,
+  "last_seen": 194.28,
+  "class_votes": {
+   "plant": 7.421,
+   "chair": 5.848,
+   "lamp": 40.181,
+   "sofa": 3.374,
+   "table": 2.693,
+   "bed": 0.368,
+   "cabinet": 0.354
+  }
+ },
+ {
+  "id": 20,
+  "label": "plant",
+  "state": "CONFIRMED",
+  "confidence": 1.0,
+  "center": [
+   2.3,
+   2.566,
+   0.977
+  ],
+  "extent": [
+   0.876,
+   0.847,
+   1.799
+  ],
+  "support": "floor",
+  "hits": 4,
+  "n_obs": 4,
+  "n_views": 4,
+  "first_seen": 11.46,
+  "last_seen": 13.08,
+  "class_votes": {
+   "plant": 2.613
+  }
+ },
+ {
+  "id": 24,
+  "label": "lamp",
+  "state": "CONFIRMED",
+  "confidence": 0.979,
+  "center": [
+   -3.58,
+   -3.251,
+   1.888
+  ],
+  "extent": [
+   0.691,
+   0.498,
+   0.368
+  ],
+  "support": "wall/hanging",
+  "hits": 39,
+  "n_obs": 39,
+  "n_views": 7,
+  "first_seen": 17.94,
+  "last_seen": 88.56,
+  "class_votes": {
+   "lamp": 20.06,
+   "cabinet": 0.427
+  }
+ },
+ {
+  "id": 26,
+  "label": "sofa",
+  "state": "CONFIRMED",
+  "confidence": 0.396,
+  "center": [
+   -3.173,
+   -3.3,
+   0.163
+  ],
+  "extent": [
+   1.309,
+   0.288,
+   0.465
+  ],
+  "support": "floor",
+  "hits": 138,
+  "n_obs": 40,
+  "n_views": 6,
+  "first_seen": 19.56,
+  "last_seen": 105.96,
+  "class_votes": {
+   "chair": 21.806,
+   "table": 0.442,
+   "bed": 11.65,
+   "sofa": 22.261
+  }
+ },
+ {
+  "id": 27,
+  "label": "tv",
+  "state": "CONFIRMED",
+  "confidence": 1.0,
+  "center": [
+   -2.258,
+   -0.956,
+   0.564
+  ],
+  "extent": [
+   0.162,
+   0.447,
+   0.305
+  ],
+  "support": "elevated",
+  "hits": 71,
+  "n_obs": 40,
+  "n_views": 2,
+  "first_seen": 23.34,
+  "last_seen": 151.62,
+  "class_votes": {
+   "tv": 47.004
+  }
+ },
+ {
+  "id": 32,
+  "label": "lamp",
+  "state": "CONFIRMED",
+  "confidence": 1.0,
+  "center": [
+   -4.903,
+   -4.274,
+   0.967
+  ],
+  "extent": [
+   0.195,
+   0.198,
+   0.426
+  ],
+  "support": "elevated",
+  "hits": 99,
+  "n_obs": 40,
+  "n_views": 7,
+  "first_seen": 37.14,
+  "last_seen": 106.5,
+  "class_votes": {
+   "lamp": 60.386
+  }
+ },
+ {
+  "id": 33,
+  "label": "tv",
+  "state": "CONFIRMED",
+  "confidence": 1.0,
+  "center": [
+   -4.862,
+   -3.697,
+   0.877
+  ],
+  "extent": [
+   0.137,
+   0.411,
+   0.31
+  ],
+  "support": "elevated",
+  "hits": 84,
+  "n_obs": 40,
+  "n_views": 6,
+  "first_seen": 38.76,
+  "last_seen": 106.5,
+  "class_votes": {
+   "tv": 60.994
+  }
+ },
+ {
+  "id": 34,
+  "label": "cabinet",
+  "state": "CONFIRMED",
+  "confidence": 0.849,
+  "center": [
+   -4.826,
+   -3.647,
+   1.947
+  ],
+  "extent": [
+   0.359,
+   1.39,
+   1.324
+  ],
+  "support": "wall/hanging",
+  "hits": 62,
+  "n_obs": 40,
+  "n_views": 5,
+  "first_seen": 39.3,
+  "last_seen": 93.54,
+  "class_votes": {
+   "cabinet": 21.897,
+   "tv": 3.903
+  }
+ },
+ {
+  "id": 36,
+  "label": "bed",
+  "state": "CONFIRMED",
+  "confidence": 0.824,
+  "center": [
+   -0.448,
+   0.882,
+   0.315
+  ],
+  "extent": [
+   0.629,
+   1.016,
+   0.56
+  ],
+  "support": "floor",
+  "hits": 20,
+  "n_obs": 20,
+  "n_views": 10,
+  "first_seen": 45.78,
+  "last_seen": 154.32,
+  "class_votes": {
+   "bed": 9.971,
+   "table": 2.134
+  }
+ },
+ {
+  "id": 38,
+  "label": "plant",
+  "state": "CONFIRMED",
+  "confidence": 1.0,
+  "center": [
+   -0.899,
+   3.072,
+   0.949
+  ],
+  "extent": [
+   0.502,
+   1.415,
+   1.825
+  ],
+  "support": "floor",
+  "hits": 6,
+  "n_obs": 6,
+  "n_views": 6,
+  "first_seen": 46.32,
+  "last_seen": 111.36,
+  "class_votes": {
+   "plant": 3.74
+  }
+ },
+ {
+  "id": 40,
+  "label": "lamp",
+  "state": "CONFIRMED",
+  "confidence": 0.807,
+  "center": [
+   0.104,
+   2.523,
+   0.939
+  ],
+  "extent": [
+   1.279,
+   3.009,
+   0.88
+  ],
+  "support": "elevated",
+  "hits": 6,
+  "n_obs": 6,
+  "n_views": 3,
+  "first_seen": 46.32,
+  "last_seen": 153.78,
+  "class_votes": {
+   "lamp": 1.887,
+   "table": 0.45
+  }
+ },
+ {
+  "id": 44,
+  "label": "bed",
+  "state": "CONFIRMED",
+  "confidence": 0.627,
+  "center": [
+   -2.489,
+   -3.494,
+   0.256
+  ],
+  "extent": [
+   0.75,
+   0.357,
+   0.516
+  ],
+  "support": "floor",
+  "hits": 7,
+  "n_obs": 7,
+  "n_views": 2,
+  "first_seen": 97.86,
+  "last_seen": 107.58,
+  "class_votes": {
+   "bed": 1.864,
+   "cabinet": 0.754,
+   "table": 0.357
+  }
+ },
+ {
+  "id": 46,
+  "label": "bed",
+  "state": "CONFIRMED",
+  "confidence": 1.0,
+  "center": [
+   -0.345,
+   -2.309,
+   0.741
+  ],
+  "extent": [
+   0.755,
+   1.231,
+   1.582
+  ],
+  "support": "floor",
+  "hits": 6,
+  "n_obs": 6,
+  "n_views": 4,
+  "first_seen": 99.48,
+  "last_seen": 110.28,
+  "class_votes": {
+   "bed": 2.618
+  }
+ },
+ {
+  "id": 49,
+  "label": "lamp",
+  "state": "CONFIRMED",
+  "confidence": 1.0,
+  "center": [
+   0.157,
+   1.535,
+   2.389
+  ],
+  "extent": [
+   0.995,
+   1.465,
+   0.891
+  ],
+  "support": "wall/hanging",
+  "hits": 5,
+  "n_obs": 5,
+  "n_views": 3,
+  "first_seen": 100.56,
+  "last_seen": 153.24,
+  "class_votes": {
+   "lamp": 2.446
+  }
+ },
+ {
+  "id": 53,
+  "label": "sofa",
+  "state": "CONFIRMED",
+  "confidence": 0.681,
+  "center": [
+   -2.686,
+   0.598,
+   0.209
+  ],
+  "extent": [
+   1.119,
+   2.679,
+   0.503
+  ],
+  "support": "floor",
+  "hits": 80,
+  "n_obs": 40,
+  "n_views": 3,
+  "first_seen": 111.9,
+  "last_seen": 152.7,
+  "class_votes": {
+   "sofa": 26.106,
+   "chair": 8.925,
+   "bed": 2.936,
+   "lamp": 0.382
+  }
+ },
+ {
+  "id": 55,
+  "label": "table",
+  "state": "CONFIRMED",
+  "confidence": 0.615,
+  "center": [
+   -1.769,
+   2.421,
+   0.349
+  ],
+  "extent": [
+   0.491,
+   1.355,
+   0.798
+  ],
+  "support": "floor",
+  "hits": 50,
+  "n_obs": 40,
+  "n_views": 3,
+  "first_seen": 114.6,
+  "last_seen": 152.16,
+  "class_votes": {
+   "table": 12.521,
+   "cabinet": 2.973,
+   "chair": 4.878
+  }
+ },
+ {
+  "id": 57,
+  "label": "lamp",
+  "state": "TENTATIVE",
+  "confidence": 1.0,
+  "center": [
+   -4.772,
+   3.012,
+   1.28
+  ],
+  "extent": [
+   0.61,
+   1.087,
+   1.167
+  ],
+  "support": "elevated",
+  "hits": 11,
+  "n_obs": 11,
+  "n_views": 1,
+  "first_seen": 145.44,
+  "last_seen": 150.54,
+  "class_votes": {
+   "lamp": 5.519
+  }
+ },
+ {
+  "id": 58,
+  "label": "plant",
+  "state": "TENTATIVE",
+  "confidence": 1.0,
+  "center": [
+   -1.158,
+   -0.537,
+   0.444
+  ],
+  "extent": [
+   0.05,
+   0.05,
+   0.276
+  ],
+  "support": "elevated",
+  "hits": 1,
+  "n_obs": 1,
+  "n_views": 1,
+  "first_seen": 153.78,
+  "last_seen": 153.78,
+  "class_votes": {
+   "plant": 0.472
+  }
+ },
+ {
+  "id": 59,
+  "label": "cabinet",
+  "state": "TENTATIVE",
+  "confidence": 1.0,
+  "center": [
+   -0.407,
+   -0.43,
+   0.416
+  ],
+  "extent": [
+   0.154,
+   0.33,
+   0.776
+  ],
+  "support": "floor",
+  "hits": 2,
+  "n_obs": 2,
+  "n_views": 1,
+  "first_seen": 154.32,
+  "last_seen": 154.86,
+  "class_votes": {
+   "cabinet": 0.788
+  }
+ },
+ {
+  "id": 60,
+  "label": "lamp",
+  "state": "TENTATIVE",
+  "confidence": 1.0,
+  "center": [
+   1.368,
+   -1.996,
+   1.612
+  ],
+  "extent": [
+   0.066,
+   0.065,
+   0.077
+  ],
+  "support": "wall/hanging",
+  "hits": 2,
+  "n_obs": 2,
+  "n_views": 1,
+  "first_seen": 154.86,
+  "last_seen": 155.4,
+  "class_votes": {
+   "lamp": 0.938
+  }
+ },
+ {
+  "id": 62,
+  "label": "chair",
+  "state": "CONFIRMED",
+  "confidence": 1.0,
+  "center": [
+   3.918,
+   2.855,
+   0.386
+  ],
+  "extent": [
+   0.546,
+   0.08,
+   0.695
+  ],
+  "support": "floor",
+  "hits": 43,
+  "n_obs": 40,
+  "n_views": 2,
+  "first_seen": 171.6,
+  "last_seen": 194.28,
+  "class_votes": {
+   "chair": 24.364
+  }
+ },
+ {
+  "id": 67,
+  "label": "plant",
+  "state": "TENTATIVE",
+  "confidence": 0.47,
+  "center": [
+   3.325,
+   1.845,
+   1.047
+  ],
+  "extent": [
+   1.139,
+   2.918,
+   1.896
+  ],
+  "support": "floor",
+  "hits": 24,
+  "n_obs": 24,
+  "n_views": 1,
+  "first_seen": 174.84,
+  "last_seen": 193.2,
+  "class_votes": {
+   "plant": 5.959,
+   "chair": 0.729,
+   "bed": 0.467,
+   "sofa": 5.533
+  }
+ }
+]

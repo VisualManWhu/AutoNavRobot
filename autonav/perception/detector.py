@@ -20,6 +20,10 @@ CLASS_PROMPTS = {
 }
 
 
+# stricter thresholds for classes with many look-alikes indoors (black glass door panels / mirrors -> "television")
+CLASS_MIN_SCORE = {"tv": 0.55}
+
+
 class GroundingDinoDetector:
     def __init__(self, model_id="IDEA-Research/grounding-dino-tiny", device="cuda", box_thr=0.35, text_thr=0.3):
         from transformers import AutoModelForZeroShotObjectDetection, AutoProcessor
@@ -57,6 +61,8 @@ class GroundingDinoDetector:
                 continue
             x0, y0, x1, y1 = box
             if (x1 - x0) * (y1 - y0) > 0.85 * w * h:  # whole-image boxes are almost always wrong
+                continue
+            if score < CLASS_MIN_SCORE.get(cls, 0.0):
                 continue
             dets.append(dict(cls=cls, score=float(score), box=(float(x0), float(y0), float(x1), float(y1)),
                              phrase=str(lab)))

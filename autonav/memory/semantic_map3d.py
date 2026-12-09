@@ -144,11 +144,17 @@ class SemanticMap3D:
         return best_same or best
 
     def _refit(self, lm: Landmark):
-        w = np.array([o.score for o in lm.observations])
-        C = np.array([o.center for o in lm.observations])
-        E = np.array([o.extent for o in lm.observations])
-        lm.center = _weighted_median(C, w)
-        lm.extent = _weighted_median(E, w)
+        # Each view sees only part of a large object (its visible surface), so the fused box is the robust
+        # union of the per-view boxes (20th / 80th percentile of their min / max corners), not the median center.
+        lo = np.array([o.center - o.extent / 2 for o in lm.observations])
+        hi = np.array([o.center + o.extent / 2 for o in lm.observations])
+        if len(lm.observations) >= 3:
+            blo, bhi = np.percentile(lo, 20, axis=0), np.percentile(hi, 80, axis=0)
+        else:
+            blo, bhi = np.median(lo, axis=0), np.median(hi, axis=0)
+        bhi = np.maximum(bhi, blo + 0.05)
+        lm.center = (blo + bhi) / 2
+        lm.extent = bhi - blo
         n_views = count_viewpoints([o.cam_pose for o in lm.observations], self.cfg.viewpoint_min_dist_m,
                                    self.cfg.viewpoint_min_angle_rad)
         if lm.state == TENTATIVE and len(lm.observations) >= self.cfg.confirm_min_obs \
@@ -175,7 +181,38 @@ class SemanticMap3D:
                                             or now - lm.last_seen > self.cfg.tentative_stale_sec):
                 del self.landmarks[lm.id]
         self._updated.clear()
+        self._merge_overlapping()
         self._update_support()
+
+    def _merge_overlapping(self):
+        """Merge same-class landmarks whose footprints overlap (a big object seen from different sides first
+        creates several landmarks; they converge once their fused boxes grow into each other)."""
+        changed = True
+        while changed:
+            changed = False
+            lms = sorted(self.landmarks.values(), key=lambda l: -l.hits)
+            for i, a in enumerate(lms):
+                for b in lms[i + 1:]:
+                    if a.label != b.label or b.id not in self.landmarks or a.id not in self.landmarks:
+                        continue
+                    ov = np.minimum(a.center + a.extent / 2, b.center + b.extent / 2) - \
+                        np.maximum(a.center - a.extent / 2, b.center - b.extent / 2)
+                    inter = max(0.0, ov[0]) * max(0.0, ov[1])
+                    smaller = min(a.extent[0] * a.extent[1], b.extent[0] * b.extent[1])
+                    if smaller > 0 and inter / smaller > 0.3 and ov[2] > 0:
+                        a.observations = (a.observations + b.observations)[-self.cfg.max_observations:]
+                        for k, v in b.class_votes.items():
+                            a.class_votes[k] = a.class_votes.get(k, 0.0) + v
+                        a.hits += b.hits
+                        a.first_seen = min(a.first_seen, b.first_seen)
+                        a.last_seen = max(a.last_seen, b.last_seen)
+                        a.state = CONFIRMED if CONFIRMED in (a.state, b.state) else a.state
+                        del self.landmarks[b.id]
+                        self._refit(a)
+                        changed = True
+                        break
+                if changed:
+                    break
 
     def _expected_visible(self, lm, T_cam_map, K, w, h, depth) -> bool:
         p = T_cam_map[:3, :3] @ lm.center + T_cam_map[:3, 3]
