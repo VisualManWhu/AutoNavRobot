@@ -8,7 +8,8 @@ Publishes
   /tf                           odom -> base_link
   /tf_static                    base_link -> camera_link -> camera_optical_frame, base_link -> lidar_link
   /camera/color/image_raw       sensor_msgs/Image rgb8   (RTX camera, renders the 3DGS scene)
-  /camera/depth/image_raw       sensor_msgs/Image 32FC1  (meters, ray cast on the scene collision mesh, aligned to color)
+  /camera/depth/image_raw       sensor_msgs/Image 16UC1  (millimeters like a RealSense, 0 = invalid; ray cast on the
+                                scene collision mesh, aligned to color; 32FC1 frames got dropped over UDP)
   /camera/camera_info, /camera/depth/camera_info
   /scan                         sensor_msgs/LaserScan (360 deg single-plane ray cast, "L1-like" mount on the head)
   /lidar/points                 sensor_msgs/PointCloud2 (3D ray cast approximating the Unitree L1, frame lidar_link)
@@ -41,6 +42,8 @@ parser.add_argument("--duration", type=float, default=0.0, help="sim seconds to 
 parser.add_argument("--no_realtime", action="store_true", help="run as fast as possible instead of <= real time")
 parser.add_argument("--record", default=None, help="mp4 path (relative to repo) for front RGB | depth | follow cam")
 parser.add_argument("--cam_every", type=int, default=3, help="render/publish cameras every N policy steps (50 Hz / N)")
+parser.add_argument("--no_recover", dest="recover", action="store_false",
+                    help="disable the automatic recovery stand (reset upright in place after a fall, like Go2's recovery)")
 parser.add_argument("--gui", action="store_true", help="open the Isaac Sim window (needs DISPLAY in the container)")
 parser.add_argument("--cmd_timeout", type=float, default=0.5,
                     help="stop if no /cmd_vel for this many seconds (<=0: keep the last command, like keyboard teleop)")
@@ -296,6 +299,7 @@ if args.gui:  # show the follow camera in the main viewport
 print(f"[BRIDGE] ready: scene={args.scene} spawn=({sx:.2f},{sy:.2f},{np.degrees(syaw):.0f}deg) policy={args.policy} "
       f"dt={dt} cam every {args.cam_every} steps; ranges vx={VX_LIM} vy={VY_LIM} wz={WZ_LIM}")
 k = 0
+fallen_steps, n_recover = 0, 0
 t_wall0 = time.monotonic()
 stats = {"rgb": 0, "scan": 0, "odom": 0}
 while simulation_app.is_running():
@@ -323,6 +327,23 @@ while simulation_app.is_running():
         actions = policy(obs)
         obs, _, _, _ = wenv.step(actions)
     k += 1
+    # fall detection -> recovery stand: put the robot back upright where it lies (heading kept), counted in the log
+    g_b = robot.data.projected_gravity_b[0]
+    fallen_steps = fallen_steps + 1 if float(-g_b[2]) < 0.5 else 0  # tilt > 60 deg
+    if args.recover and fallen_steps > int(1.5 / dt):
+        with torch.inference_mode():
+            pose = robot.data.default_root_state[:, :7].clone()
+            pose[:, :2] = robot.data.root_pos_w[:, :2]
+            hq = robot.data.heading_w
+            pose[:, 3:7] = quat_from_euler_xyz(torch.zeros_like(hq), torch.zeros_like(hq), hq)
+            robot.write_root_pose_to_sim(pose)
+            robot.write_root_velocity_to_sim(torch.zeros(1, 6, device=env.device))
+            robot.write_joint_state_to_sim(robot.data.default_joint_pos.clone(), torch.zeros_like(robot.data.default_joint_vel))
+            obs = wenv.get_observations()
+        n_recover += 1
+        fallen_steps = 0
+        print(f"[BRIDGE] t={k * dt:.1f}s robot fell -> recovery stand #{n_recover} at "
+              f"({float(pose[0, 0]):.2f},{float(pose[0, 1]):.2f})")
     t = k * dt
     pub_clock.publish(Clock(clock=stamp(t)))
 
@@ -381,7 +402,8 @@ while simulation_app.is_running():
         rgb = front.data.output["rgb"][0, :, :, :3].contiguous().cpu().numpy().astype(np.uint8)
         dep = dcam.data.output["distance_to_image_plane"][0, :, :, 0].cpu().numpy().astype(np.float32)
         dep = np.where(np.isfinite(dep) & (dep < 19.9), dep, np.nan).astype(np.float32)
-        for img, enc, step, pub in ((rgb, "rgb8", CAM_W * 3, pub_rgb), (dep, "32FC1", CAM_W * 4, pub_depth)):
+        dep_mm = np.nan_to_num(dep * 1000.0, nan=0.0).clip(0, 65535).astype(np.uint16)
+        for img, enc, step, pub in ((rgb, "rgb8", CAM_W * 3, pub_rgb), (dep_mm, "16UC1", CAM_W * 2, pub_depth)):
             m = Image()
             m.header.stamp = stamp(t)
             m.header.frame_id = "camera_optical_frame"
@@ -396,8 +418,11 @@ while simulation_app.is_running():
             fc = follow.data.output["rgb"][0, :, :, :3].cpu().numpy().astype(np.uint8)
             writer.append_data(np.concatenate([rgb, dv, fc], axis=1))
 
-    if k % 250 == 0:
+    if k % 250 == 0 or (k < 600 and k % 50 == 0):
         wall = time.monotonic() - t_wall0
+        g = robot.data.projected_gravity_b[0]
+        tilt = float(torch.rad2deg(torch.arccos(torch.clamp(-g[2], -1, 1))))
+        print(f"[BRIDGE] t={t:6.1f}s base_z={float(pw[2]):.3f} tilt={tilt:.1f}deg")
         print(f"[BRIDGE] t={t:6.1f}s rtf={t / wall:.2f} odom=({p_o[0]:.2f},{p_o[1]:.2f}) cmd=({vx:.2f},{vy:.2f},{wz:.2f}) "
               f"published rgb/depth={stats['rgb']} scan={stats['scan']} odom={stats['odom']}")
     if args.duration and t >= args.duration:
@@ -411,7 +436,7 @@ if writer is not None:
     writer.close()
     if os.environ.get("HOST_UID"):
         os.chown(os.path.join("/workspace/autonav", args.record), int(os.environ["HOST_UID"]), int(os.environ["HOST_GID"]))
-print(f"[BRIDGE] done: sim {k * dt:.1f}s in {time.monotonic() - t_wall0:.1f}s wall")
+print(f"[BRIDGE] done: sim {k * dt:.1f}s in {time.monotonic() - t_wall0:.1f}s wall, recoveries={n_recover}")
 node.destroy_node()
 rclpy.shutdown()
 env.close()
