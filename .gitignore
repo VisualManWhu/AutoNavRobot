@@ -10,3 +10,4 @@ third_party/IsaacLab/
 third_party/SAGE-3D_Official/
 __pycache__/
 *.pyc
+.venv/

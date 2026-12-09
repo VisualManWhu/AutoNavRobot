@@ -11,10 +11,15 @@ Publishes
   /camera/depth/image_raw       sensor_msgs/Image 32FC1  (meters, ray cast on the scene collision mesh, aligned to color)
   /camera/camera_info, /camera/depth/camera_info
   /scan                         sensor_msgs/LaserScan (360 deg single-plane ray cast, "L1-like" mount on the head)
+  /lidar/points                 sensor_msgs/PointCloud2 (3D ray cast approximating the Unitree L1, frame lidar_link)
+  /tf_static also has map -> odom (map = scene world frame, so InteriorGS annotations map with world_xy = -xy)
 
 Sensor placement (guesses for the Go2 EDU, adjust later):
   front camera  0.32 m ahead of base, 0.04 m up, 90 deg HFOV, 640x480 @ ~16.7 Hz
   lidar         0.28 m ahead, -0.05 m (chin, like the Unitree L1), 1 deg resolution, 0.1-20 m, 10 Hz
+  L1 3D lidar   same mount; Unitree L1 spec: 360 x 90 deg FOV, 21.6k effective pts/s, 11 Hz, 0.05-30 m.
+                Approximated as 16 channels over -45..+45 deg (tilting with the body) x 2 deg azimuth = 2880 pts/scan
+                at 10 Hz (~29k pts/s); real L1 uses a non-repetitive pattern, this is a regular grid (guess).
 
 The locomotion policy is the Isaac Lab pretrained rough-terrain Go2 velocity policy (height scan on the scene mesh).
 
@@ -35,11 +40,14 @@ parser.add_argument("--duration", type=float, default=0.0, help="sim seconds to 
 parser.add_argument("--no_realtime", action="store_true", help="run as fast as possible instead of <= real time")
 parser.add_argument("--record", default=None, help="mp4 path (relative to repo) for front RGB | depth | follow cam")
 parser.add_argument("--cam_every", type=int, default=3, help="render/publish cameras every N policy steps (50 Hz / N)")
+parser.add_argument("--gui", action="store_true", help="open the Isaac Sim window (needs DISPLAY in the container)")
+parser.add_argument("--cmd_timeout", type=float, default=0.5,
+                    help="stop if no /cmd_vel for this many seconds (<=0: keep the last command, like keyboard teleop)")
 from isaaclab.app import AppLauncher
 
 AppLauncher.add_app_launcher_args(parser)
 args = parser.parse_args()
-args.headless = True
+args.headless = not args.gui
 args.enable_cameras = True
 args.kit_args = (getattr(args, "kit_args", "") or "") + " --enable isaacsim.ros2.bridge"
 print = functools.partial(builtins.print, flush=True)
@@ -67,7 +75,7 @@ from builtin_interfaces.msg import Time as TimeMsg
 from geometry_msgs.msg import Twist, TransformStamped
 from nav_msgs.msg import Odometry
 from rosgraph_msgs.msg import Clock
-from sensor_msgs.msg import CameraInfo, Image, LaserScan
+from sensor_msgs.msg import CameraInfo, Image, LaserScan, PointCloud2, PointField
 from tf2_msgs.msg import TFMessage
 
 import isaaclab.sim as sim_utils
@@ -157,7 +165,18 @@ cfg.scene.lidar = RayCasterCfg(
     ),
     max_distance=LIDAR_RANGE[1],
 )
-if args.record:
+cfg.scene.lidar3d = RayCasterCfg(
+    prim_path="{ENV_REGEX_NS}/Robot/base",
+    mesh_prim_paths=["/World/depth_mesh"],
+    update_period=0.0,
+    offset=RayCasterCfg.OffsetCfg(pos=LIDAR_POS),
+    ray_alignment="base",
+    pattern_cfg=patterns.LidarPatternCfg(
+        channels=16, vertical_fov_range=(-45.0, 45.0), horizontal_fov_range=(-180.0, 178.0), horizontal_res=2.0
+    ),
+    max_distance=30.0,
+)
+if args.record or args.gui:
     cfg.scene.follow_cam = CameraCfg(
         prim_path="/World/follow_cam", update_period=0.0, width=640, height=480, data_types=["rgb"],
         spawn=sim_utils.PinholeCameraCfg(focal_length=10.0, horizontal_aperture=20.955, clipping_range=(0.05, 30.0)),
@@ -174,6 +193,7 @@ policy = runner.get_inference_policy(device=env.device)
 
 robot = env.scene["robot"]
 front, dcam, lidar = env.scene["front_cam"], env.scene["depth_cam"], env.scene["lidar"]
+lidar3d = env.scene["lidar3d"]
 cmd_term = env.command_manager.get_term("base_velocity")
 rng = cmd_term.cfg.ranges
 VX_LIM, VY_LIM, WZ_LIM = rng.lin_vel_x, rng.lin_vel_y, rng.ang_vel_z
@@ -194,6 +214,8 @@ pub_depth = node.create_publisher(Image, "/camera/depth/image_raw", qos_sensor)
 pub_info = node.create_publisher(CameraInfo, "/camera/camera_info", qos_sensor)
 pub_dinfo = node.create_publisher(CameraInfo, "/camera/depth/camera_info", qos_sensor)
 pub_scan = node.create_publisher(LaserScan, "/scan", qos_sensor)
+pub_points = node.create_publisher(PointCloud2, "/lidar/points", qos_sensor)
+PC_FIELDS = [PointField(name=n, offset=4 * i, datatype=PointField.FLOAT32, count=1) for i, n in enumerate("xyz")]
 last_cmd = {"v": (0.0, 0.0, 0.0), "t": -1e9}
 
 
@@ -238,19 +260,20 @@ def camera_info(t, frame):
 
 # static TFs: camera_link (x fwd, z up) and REP-103 optical frame (z fwd, x right, y down); lidar_link
 q_opt = (0.5, -0.5, 0.5, -0.5)  # camera_link -> camera_optical_frame
+# odom frame = start pose of the robot (yaw only); map frame = scene world frame
+obs = wenv.get_observations()
+p0 = robot.data.root_pos_w[0].clone()
+yaw0 = float(robot.data.heading_w[0])
+q_odom = quat_from_euler_xyz(torch.tensor(0.0), torch.tensor(0.0), torch.tensor(yaw0)).to(env.device)
 pub_tf_static.publish(TFMessage(transforms=[
+    tf("map", "odom", 0.0, p0.tolist(), q_odom.tolist()),
     tf("base_link", "camera_link", 0.0, CAM_POS, (1, 0, 0, 0)),
     tf("camera_link", "camera_optical_frame", 0.0, (0, 0, 0), q_opt),
     tf("base_link", "lidar_link", 0.0, LIDAR_POS, (1, 0, 0, 0)),
 ]))
 
-# odom frame = start pose of the robot (yaw only)
-obs = wenv.get_observations()
-p0 = robot.data.root_pos_w[0].clone()
-yaw0 = float(robot.data.heading_w[0])
-q_odom = quat_from_euler_xyz(torch.tensor(0.0), torch.tensor(0.0), torch.tensor(yaw0)).to(env.device)
-
 writer = None
+follow = None
 if args.record:
     import imageio.v2 as imageio
     from matplotlib import cm
@@ -258,11 +281,16 @@ if args.record:
     os.makedirs(os.path.dirname(os.path.join("/workspace/autonav", args.record)), exist_ok=True)
     writer = imageio.get_writer(os.path.join("/workspace/autonav", args.record), fps=int(round(1 / (dt * args.cam_every))),
                                 codec="libx264", quality=7)
+if args.record or args.gui:
     from omni.physx import get_physx_scene_query_interface
 
     sq = get_physx_scene_query_interface()
     follow = env.scene["follow_cam"]
     follow_heading = None
+if args.gui:  # show the follow camera in the main viewport
+    from omni.kit.viewport.utility import get_active_viewport
+
+    get_active_viewport().camera_path = "/World/follow_cam"
 
 print(f"[BRIDGE] ready: scene={args.scene} spawn=({sx:.2f},{sy:.2f},{np.degrees(syaw):.0f}deg) policy={args.policy} "
       f"dt={dt} cam every {args.cam_every} steps; ranges vx={VX_LIM} vy={VY_LIM} wz={WZ_LIM}")
@@ -272,11 +300,12 @@ stats = {"rgb": 0, "scan": 0, "odom": 0}
 while simulation_app.is_running():
     t_step = time.monotonic()
     rclpy.spin_once(node, timeout_sec=0.0)
-    vx, vy, wz = last_cmd["v"] if time.monotonic() - last_cmd["t"] < 0.5 else (0.0, 0.0, 0.0)
+    fresh = args.cmd_timeout <= 0 or time.monotonic() - last_cmd["t"] < args.cmd_timeout
+    vx, vy, wz = last_cmd["v"] if fresh else (0.0, 0.0, 0.0)
     cmd_term.vel_command_b[:, 0] = float(np.clip(vx, *VX_LIM))
     cmd_term.vel_command_b[:, 1] = float(np.clip(vy, *VY_LIM))
     cmd_term.vel_command_b[:, 2] = float(np.clip(wz, *WZ_LIM))
-    if writer is not None and k % args.cam_every == args.cam_every - 1:  # pose the follow cam before the render
+    if follow is not None and (args.gui or k % args.cam_every == args.cam_every - 1):  # pose the follow cam
         bp = robot.data.root_pos_w[0]
         hq = robot.data.heading_w[0]
         fwd = torch.stack([torch.cos(hq), torch.sin(hq), torch.zeros_like(hq)])
@@ -331,6 +360,20 @@ while simulation_app.is_running():
         sc.ranges = d.astype(np.float32).tolist()
         pub_scan.publish(sc)
         stats["scan"] += 1
+        # 3D lidar (rays tilt with the body, points in lidar_link)
+        h3 = lidar3d.data.ray_hits_w[0]
+        rel = h3 - lidar3d.data.pos_w[0]
+        ok = torch.isfinite(rel).all(dim=-1)
+        pts = quat_apply_inverse(robot.data.root_quat_w[0].repeat(int(ok.sum()), 1), rel[ok])
+        rng_ = torch.linalg.norm(pts, dim=-1)
+        pts = pts[(rng_ > 0.05) & (rng_ < 30.0)].cpu().numpy().astype(np.float32)
+        pc = PointCloud2()
+        pc.header.stamp = stamp(t)
+        pc.header.frame_id = "lidar_link"
+        pc.height, pc.width = 1, len(pts)
+        pc.fields, pc.is_bigendian, pc.point_step, pc.row_step, pc.is_dense = PC_FIELDS, False, 12, 12 * len(pts), True
+        pc.data = pts.tobytes()
+        pub_points.publish(pc)
 
     # cameras right after a render
     if k % args.cam_every == 0:

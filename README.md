@@ -39,6 +39,12 @@ scripts/download_scenes.sh
 sim/run_in_isaaclab.sh sim/go2_interiorgs_demo.py --scene 840873 --seconds 60
 ```
 
+**自己开狗**（A6000 本机显示器上，一条命令：Isaac Sim 窗口 + rviz2 + 键盘遥控窗口）
+```bash
+scripts/play.sh            # 默认场景 840873；也可以 scripts/play.sh 840910
+```
+在标题为 "Go2 keyboard" 的终端里按键：i 前进、, 后退、j 左转、l 右转、k 停、u/o 前进转弯、q/z 加/减速；关掉这个终端即全部退出。
+
 M1：ROS 2 桥（宿主机用 Jazzy 直接看到话题）
 ```bash
 sim/run_in_isaaclab.sh sim/go2_ros2_bridge.py --scene 840873            # 一直运行；--duration 秒数, --record outputs/xx.mp4
