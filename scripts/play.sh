@@ -4,7 +4,7 @@
 #   scripts/play.sh 840910     # or 0013_840910 / 840154 / 840447
 #   HEADLESS=1 scripts/play.sh # no Isaac Sim window (rviz2 + teleop only)
 # Quit: close the "Go2 keyboard" terminal or press Ctrl+C in this terminal.
-set -u
+# (no "set -u": ROS setup.bash uses unset variables)
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SCENE="${1:-840873}"; SCENE="${SCENE##*_}"
 export DISPLAY="${DISPLAY:-:1}"
