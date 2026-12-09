@@ -27,6 +27,7 @@ parser.add_argument("--checkpoint", default=None)
 parser.add_argument("--out", default=None)
 parser.add_argument("--seconds", type=float, default=30.0)
 parser.add_argument("--cmd_test", action="store_true", help="debug: fixed list of (vx, wz) commands, 3 s each")
+parser.add_argument("--stand_s", type=float, default=3.0, help="cmd_test: duration of the initial standing phase")
 parser.add_argument("--scan_start", type=float, default=0.6, help="height-scan ray start above the base (m)")
 parser.add_argument("--plane", action="store_true", help="debug: flat ground plane instead of the scene (height reference)")
 from isaaclab.app import AppLauncher
@@ -241,7 +242,8 @@ for k in range(total_steps):
     if args.cmd_test:
         tests = [(0.0, 0.0), (0.5, 0.0), (0.0, 0.8), (0.3, 0.8), (-0.2, 0.8), (0.5, 0.5), (0.0, -0.8), (0.2, -0.8), (0.5, 0.0)]
         phase, safe = "cmd_test", True
-        vx, wz = tests[min(int(tk // 3.0), len(tests) - 1)]
+        tt = tk - args.stand_s + 3.0 if tk >= args.stand_s else 0.0  # first (standing) entry lasts stand_s
+        vx, wz = tests[min(int(tt // 3.0), len(tests) - 1)]
     elif tk < T_SETTLE:
         phase, vx, wz, safe = "settle", 0.0, 0.0, True
     elif tk < T_SETTLE + T_EXPLORE:

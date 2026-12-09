@@ -6,7 +6,8 @@ Why: the pretrained *flat* policy is stable (1-3 deg body tilt) but does not tur
 
 Changes vs Isaac-Velocity-Flat-Unitree-Go2-v0:
   - feet_air_time is also active for pure yaw commands (|wz| > 0.1)
-  - commands sampled directly as (vx, vy, wz) like a joystick/teleop (no heading command), 10% standing
+  - commands sampled directly as (vx, vy, wz) like a joystick/teleop (no heading command), 25% standing
+  - stand-still reward: hold the default joint stance while the command is zero (v1 flipped after ~3 s standing)
   - 30% of envs get pure-rotation commands (vx = vy = 0) so turning in place is actually trained
   - stronger yaw tracking and flat-orientation reward
 Starts from the pretrained flat checkpoint.
@@ -20,7 +21,7 @@ import os
 import sys
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--iterations", type=int, default=600)
+parser.add_argument("--iterations", type=int, default=800)
 parser.add_argument("--num_envs", type=int, default=4096)
 parser.add_argument("--init", default="/workspace/autonav/data/checkpoints/go2_flat/checkpoint.pt")
 parser.add_argument("--out", default="/workspace/autonav/data/checkpoints/go2_indoor")
@@ -54,6 +55,15 @@ def feet_air_time_incl_yaw(env, command_name: str, sensor_cfg: SceneEntityCfg, t
     return reward * moving
 
 
+def stand_still_joint_deviation(env, command_name: str, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")):
+    """|q - q_default| summed over joints, only while the command is ~zero (hold the default stance)."""
+    asset = env.scene[asset_cfg.name]
+    dev = torch.sum(torch.abs(asset.data.joint_pos - asset.data.default_joint_pos), dim=1)
+    cmd = env.command_manager.get_command(command_name)
+    still = (torch.norm(cmd[:, :2], dim=1) < 0.1) & (cmd[:, 2].abs() < 0.1)
+    return dev * still
+
+
 class TurnInPlaceVelocityCommand(UniformVelocityCommand):
     """Uniform (vx, vy, wz) commands; a fraction of envs gets pure yaw commands."""
 
@@ -82,6 +92,12 @@ cfg.commands.base_velocity.ranges.ang_vel_z = (-1.0, 1.0)
 cfg.rewards.feet_air_time.func = feet_air_time_incl_yaw
 cfg.rewards.track_ang_vel_z_exp.weight = 1.0
 cfg.rewards.flat_orientation_l2.weight = -5.0
+# v2: the first version flipped over after ~3 s of standing still -> more standing envs + hold-the-stance reward
+cfg.commands.base_velocity.rel_standing_envs = 0.25
+from isaaclab.managers import RewardTermCfg
+
+cfg.rewards.stand_still = RewardTermCfg(func=stand_still_joint_deviation, weight=-0.5,
+                                        params={"command_name": "base_velocity"})
 
 env = ManagerBasedRLEnv(cfg=cfg)
 agent = UnitreeGo2FlatPPORunnerCfg()

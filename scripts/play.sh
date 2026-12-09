@@ -19,6 +19,7 @@ cleanup() {
   sg docker -c "docker kill $NAME" >/dev/null 2>&1
   [ -n "${RVIZ_PID:-}" ] && kill "$RVIZ_PID" 2>/dev/null
   [ -n "${TELEOP_PID:-}" ] && kill "$TELEOP_PID" 2>/dev/null
+  pkill -f "teleop_twist_keyboard --ros-args -p speed:=0.5" 2>/dev/null   # closes the keyboard terminal too
   [ "${XHOST_ADDED:-0}" = "1" ] && xhost -si:localuser:root >/dev/null 2>&1
   echo "[play] done"
 }
