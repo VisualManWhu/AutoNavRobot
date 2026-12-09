@@ -9,7 +9,7 @@
 | | 内容 | 状态 |
 |---|---|---|
 | M0 | 环境搭建：Isaac Sim 5.1 容器 + Isaac Lab 2.3.2；Go2 预训练策略在 InteriorGS 场景中行走，头部 RGB + 深度 | ✅ 完成 |
-| M1 | ROS 2 接口：`/cmd_vel` 控制，发布 odom / TF / 相机 / 深度 / 激光，像真机一样用 | 进行中 |
+| M1 | ROS 2 接口：`/cmd_vel` 控制，发布 odom / TF / 相机 / 深度 / 激光，像真机一样用 | ✅ 基本完成 |
 | M2 | 建图与定位：基于 RGB-D / 激光的 SLAM，在场景中自主探索 | 计划 |
 | M3 | 空间记忆：语义地图 / 物体记忆（结合 InteriorGS labels 做评测） | 计划 |
 | M4 | 寻物：给定物体名称，利用空间记忆规划并找到物体 | 计划 |
@@ -39,6 +39,12 @@ scripts/download_scenes.sh
 sim/run_in_isaaclab.sh sim/go2_interiorgs_demo.py --scene 840873 --seconds 60
 ```
 
+M1：ROS 2 桥（宿主机用 Jazzy 直接看到话题）
+```bash
+sim/run_in_isaaclab.sh sim/go2_ros2_bridge.py --scene 840873            # 一直运行；--duration 秒数, --record outputs/xx.mp4
+source /opt/ros/jazzy/setup.bash && python3 scripts/ros2_drive_test.py   # 另一个终端：发 /cmd_vel，打印 /odom
+```
+
 使用的场景（InteriorGS id → SAGE id）：0010_840154、0013_840910、0016_840873、0019_840447（均为多房间住宅）。
 
 ## 目录
@@ -60,3 +66,4 @@ third_party/ IsaacLab、SAGE-3D_Official（由脚本拉取，不入库）
 - **天花板**：场景有天花板（约 2.8 m），rough 策略的高度扫描射线要从机身上方 0.6 m 开始打，否则打到天花板会翻车。
 - **flat 预训练策略不会原地转向**（纯 yaw 指令时站着不动）；用 rough 策略。
 - 部分门在 3DGS 画面和碰撞网格里开关状态不一致。
+- 容器（root）和宿主机之间 Fast DDS 共享内存不通：能发现话题但收不到数据。`sim/run_in_isaaclab.sh` 里设了 `FASTDDS_BUILTIN_TRANSPORTS=UDPv4`。

@@ -7,6 +7,7 @@ All scripts run inside the `isaac-lab-base` image via `sim/run_in_isaaclab.sh <s
 |---|---|
 | `go2_interiorgs_demo.py` | main M0 demo: scene + Go2 + pretrained policy + head RGB / ray-cast depth + follow cam, video into `outputs/go2_interiorgs_<id>/` |
 | `interiorgs_utils.py` | scene paths, occupancy-map ↔ world transform, spawn picking |
+| `go2_ros2_bridge.py` | M1: Go2 driven over ROS 2 (`/cmd_vel` in; `/odom`, `/tf`, `/camera/*`, `/scan`, `/clock` out). Host check: `scripts/ros2_drive_test.py` |
 | `build_depth_mesh.py` | merges SAGE-3D collision meshes into one mesh (`data/scenes_usda/<id>_depthmesh.usda`) for ray-cast depth + height scan |
 | `probe_scene.py`, `probe_align.py`, `probe_colnames.py` | one-off probes used to check rendering and frame alignment |
 
@@ -27,4 +28,6 @@ Findings (Dec 2026):
 - InteriorGS annotations (labels/occupancy/structure) are rotated 180° about Z relative to the SAGE-3D scene: world_xy = -annotation_xy. occupancy.png: row → +y from min_y, column → -x from max_x (see interiorgs_utils.py).
 - Floor is at z = 0; scene has a ceiling (~2.8 m), so the rough policy's height-scan rays must start below it (offset 0.6 m instead of 20 m).
 - Pretrained *flat* Go2 policy does not turn in place (stands still for pure yaw commands); the *rough* policy does.
+- ROS 2: the container uses Isaac Sim's internal Jazzy libs (`isaacsim.ros2.bridge/jazzy`, rclpy for py3.11). Host and container (root) cannot share Fast DDS shared memory, so the wrapper sets `FASTDDS_BUILTIN_TRANSPORTS=UDPv4`; discovery worked without it but no data arrived.
 - Door collision meshes can be in a different open/closed state than the 3DGS appearance.
+- The 2D `/scan` (one horizontal plane at ~0.28 m) misses thin obstacles such as bar-stool legs and seats above the plane; the dog can walk into them.
