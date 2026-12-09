@@ -1,0 +1,18 @@
+diff --git a/docker/Dockerfile.base b/docker/Dockerfile.base
+index 9aff6b1..2abc540 100644
+--- a/docker/Dockerfile.base
++++ b/docker/Dockerfile.base
+@@ -88,8 +88,12 @@ RUN touch /bin/nvidia-smi && \
+ 
+ # installing Isaac Lab dependencies
+ # use pip caching to avoid reinstalling large packages
++# LOCAL PATCH (AutoNavRobot, 2026-12): setuptools>=81 dropped pkg_resources (breaks flatdict sdist build),
++# and latest tensordict needs torch>=2.8 while Isaac Sim 5.1 ships torch 2.7.
++# upgrading packaging (uninstalling the bundled 23.0) deletes files from the Kit-bundled pip, so keep 23.0.
++RUN printf 'setuptools<81\ntensordict<0.10\npackaging==23.0\n' > /tmp/pip-constraints.txt
+ RUN --mount=type=cache,target=${DOCKER_USER_HOME}/.cache/pip \
+-    ${ISAACLAB_PATH}/isaaclab.sh --install
++    PIP_CONSTRAINT=/tmp/pip-constraints.txt ${ISAACLAB_PATH}/isaaclab.sh --install
+ 
+ # HACK: Remove install of quadprog dependency
+ RUN ${ISAACLAB_PATH}/isaaclab.sh -p -m pip uninstall -y quadprog

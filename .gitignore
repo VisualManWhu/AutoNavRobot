@@ -1,0 +1,12 @@
+# datasets, checkpoints, results (downloaded / generated, not versioned)
+data/
+outputs/
+logs/
+*.pt
+*.pth
+*.mp4
+# third-party sources (recreated by scripts/setup_third_party.sh)
+third_party/IsaacLab/
+third_party/SAGE-3D_Official/
+__pycache__/
+*.pyc
