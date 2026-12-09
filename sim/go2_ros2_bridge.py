@@ -35,7 +35,8 @@ import time
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--scene", default="840873")
-parser.add_argument("--policy", choices=["rough", "flat"], default="rough")
+parser.add_argument("--policy", choices=["indoor", "rough", "flat"], default="indoor",
+                    help="indoor = our fine-tuned flat policy (sim/train_go2_indoor.py); rough/flat = Isaac Lab pretrained")
 parser.add_argument("--duration", type=float, default=0.0, help="sim seconds to run (0 = forever)")
 parser.add_argument("--no_realtime", action="store_true", help="run as fast as possible instead of <= real time")
 parser.add_argument("--record", default=None, help="mp4 path (relative to repo) for front RGB | depth | follow cam")
@@ -111,7 +112,7 @@ LIDAR_RES_DEG = 1.0
 LIDAR_RANGE = (0.10, 20.0)
 
 # ---------------- env cfg ----------------
-cfg = UnitreeGo2RoughEnvCfg_PLAY() if args.policy == "rough" else UnitreeGo2FlatEnvCfg_PLAY()
+cfg = UnitreeGo2RoughEnvCfg_PLAY() if args.policy == "rough" else UnitreeGo2FlatEnvCfg_PLAY()  # indoor = flat cfg
 cfg.curriculum.terrain_levels = None
 cfg.scene.num_envs = 1
 cfg.scene.env_spacing = 0.0

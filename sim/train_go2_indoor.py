@@ -1,0 +1,108 @@
+"""Fine-tune the Isaac Lab flat Go2 velocity policy for indoor teleop/navigation.
+
+Why: the pretrained *flat* policy is stable (1-3 deg body tilt) but does not turn in place - its stepping reward
+(feet_air_time) is gated on |v_xy| > 0.1, so for pure yaw commands it learned to stand still. The pretrained
+*rough* policy turns, but stands with ~12-13 deg body tilt even on a flat plane and gets worse indoors.
+
+Changes vs Isaac-Velocity-Flat-Unitree-Go2-v0:
+  - feet_air_time is also active for pure yaw commands (|wz| > 0.1)
+  - commands sampled directly as (vx, vy, wz) like a joystick/teleop (no heading command), 10% standing
+  - 30% of envs get pure-rotation commands (vx = vy = 0) so turning in place is actually trained
+  - stronger yaw tracking and flat-orientation reward
+Starts from the pretrained flat checkpoint.
+
+    sim/run_in_isaaclab.sh sim/train_go2_indoor.py --iterations 600
+"""
+import argparse
+import builtins
+import functools
+import os
+import sys
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--iterations", type=int, default=600)
+parser.add_argument("--num_envs", type=int, default=4096)
+parser.add_argument("--init", default="/workspace/autonav/data/checkpoints/go2_flat/checkpoint.pt")
+parser.add_argument("--out", default="/workspace/autonav/data/checkpoints/go2_indoor")
+from isaaclab.app import AppLauncher
+
+AppLauncher.add_app_launcher_args(parser)
+args = parser.parse_args()
+args.headless = True
+print = functools.partial(builtins.print, flush=True)
+simulation_app = AppLauncher(args).app
+
+import torch
+
+from isaaclab.envs import ManagerBasedRLEnv
+from isaaclab.managers import SceneEntityCfg
+from isaaclab.sensors import ContactSensor
+from isaaclab_rl.rsl_rl import RslRlVecEnvWrapper
+from isaaclab_tasks.manager_based.locomotion.velocity.config.go2.agents.rsl_rl_ppo_cfg import UnitreeGo2FlatPPORunnerCfg
+from isaaclab_tasks.manager_based.locomotion.velocity.config.go2.flat_env_cfg import UnitreeGo2FlatEnvCfg
+from isaaclab.envs.mdp.commands import UniformVelocityCommand
+from rsl_rl.runners import OnPolicyRunner
+
+
+def feet_air_time_incl_yaw(env, command_name: str, sensor_cfg: SceneEntityCfg, threshold: float) -> torch.Tensor:
+    contact_sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
+    first_contact = contact_sensor.compute_first_contact(env.step_dt)[:, sensor_cfg.body_ids]
+    last_air_time = contact_sensor.data.last_air_time[:, sensor_cfg.body_ids]
+    reward = torch.sum((last_air_time - threshold) * first_contact, dim=1)
+    cmd = env.command_manager.get_command(command_name)
+    moving = (torch.norm(cmd[:, :2], dim=1) > 0.1) | (cmd[:, 2].abs() > 0.1)
+    return reward * moving
+
+
+class TurnInPlaceVelocityCommand(UniformVelocityCommand):
+    """Uniform (vx, vy, wz) commands; a fraction of envs gets pure yaw commands."""
+
+    rel_turn_envs = 0.3
+
+    def _resample_command(self, env_ids):
+        super()._resample_command(env_ids)
+        env_ids = torch.as_tensor(env_ids, device=self.device, dtype=torch.long)
+        turn = torch.rand(len(env_ids), device=self.device) < self.rel_turn_envs
+        ids = env_ids[turn]
+        self.vel_command_b[ids, :2] = 0.0
+        # make sure pure-turn commands are not tiny
+        wz = self.vel_command_b[ids, 2]
+        self.vel_command_b[ids, 2] = torch.sign(wz) * torch.clamp(wz.abs(), min=0.3)
+
+
+cfg = UnitreeGo2FlatEnvCfg()
+cfg.scene.num_envs = args.num_envs
+cfg.commands.base_velocity.class_type = TurnInPlaceVelocityCommand
+cfg.commands.base_velocity.heading_command = False
+cfg.commands.base_velocity.rel_heading_envs = 0.0
+cfg.commands.base_velocity.rel_standing_envs = 0.1
+cfg.commands.base_velocity.ranges.lin_vel_x = (-1.0, 1.0)
+cfg.commands.base_velocity.ranges.lin_vel_y = (-0.5, 0.5)
+cfg.commands.base_velocity.ranges.ang_vel_z = (-1.0, 1.0)
+cfg.rewards.feet_air_time.func = feet_air_time_incl_yaw
+cfg.rewards.track_ang_vel_z_exp.weight = 1.0
+cfg.rewards.flat_orientation_l2.weight = -5.0
+
+env = ManagerBasedRLEnv(cfg=cfg)
+agent = UnitreeGo2FlatPPORunnerCfg()
+agent.max_iterations = args.iterations
+agent.experiment_name = "go2_indoor"
+wenv = RslRlVecEnvWrapper(env, clip_actions=agent.clip_actions)
+os.makedirs(args.out, exist_ok=True)
+runner = OnPolicyRunner(wenv, agent.to_dict(), log_dir=args.out, device=env.device)
+if args.init and os.path.exists(args.init):
+    runner.load(args.init, load_optimizer=False)
+    print(f"[TRAIN] initialized from {args.init}")
+runner.learn(num_learning_iterations=args.iterations, init_at_random_ep_len=True)
+import glob
+import shutil
+
+final = max(glob.glob(os.path.join(args.out, "model_*.pt")), key=lambda p: int(p.rsplit("_", 1)[1][:-3]))
+shutil.copy(final, os.path.join(args.out, "checkpoint.pt"))  # iteration numbers continue from the init checkpoint
+print(f"[TRAIN] done -> {args.out}/checkpoint.pt")
+if os.environ.get("HOST_UID"):
+    for dp, dns, fns in os.walk(args.out):
+        for n in [dp] + [os.path.join(dp, f) for f in fns]:
+            os.chown(n, int(os.environ["HOST_UID"]), int(os.environ["HOST_GID"]))
+env.close()
+simulation_app.close()

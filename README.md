@@ -70,6 +70,6 @@ third_party/ IsaacLab、SAGE-3D_Official（由脚本拉取，不入库）
 - **3DGS 没有深度**：NuRec 体积在 RTX 相机里 RGB 正常，但 depth AOV 全是 inf。深度改为对合并后的碰撞网格做射线投射（`sim/build_depth_mesh.py` + RayCasterCamera）。
 - **坐标系**：InteriorGS 标注（labels / occupancy / structure）相对 SAGE-3D 场景绕 Z 转了 180°：world_xy = −annotation_xy；occupancy.png 行号 → +y（从 min_y 起），列号 → −x（从 max_x 起）。见 `sim/interiorgs_utils.py`。
 - **天花板**：场景有天花板（约 2.8 m），rough 策略的高度扫描射线要从机身上方 0.6 m 开始打，否则打到天花板会翻车。
-- **flat 预训练策略不会原地转向**（纯 yaw 指令时站着不动）；用 rough 策略。
+- **预训练策略都不适合室内遥控**：flat 策略不会原地转向（纯 yaw 指令时站着不动，因为它的抬脚奖励只在有平移指令时才给）；rough 策略在平地上站着就前倾约 11°，场景里边走边转时会歪到 50° 以上。现在默认用自己微调的 **indoor 策略**（`sim/train_go2_indoor.py`，从 flat 权重继续训 600 轮，约 6 分钟）：场景里各种指令下身体倾角 ≤3°，速度/转向跟踪误差 <0.05。对比见 `docs/stability_840873.txt`。权重不入库，需要先跑一次：`sim/run_in_isaaclab.sh sim/train_go2_indoor.py`。
 - 部分门在 3DGS 画面和碰撞网格里开关状态不一致。
 - 容器（root）和宿主机之间 Fast DDS 共享内存不通：能发现话题但收不到数据。`sim/run_in_isaaclab.sh` 里设了 `FASTDDS_BUILTIN_TRANSPORTS=UDPv4`。

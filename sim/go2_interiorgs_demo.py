@@ -21,12 +21,13 @@ import time
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--scene", default="840873")
-parser.add_argument("--policy", choices=["rough", "flat"], default="rough",
-                    help="Isaac Lab pretrained Go2 velocity policy; 'rough' uses a height scan ray-cast on the scene mesh")
+parser.add_argument("--policy", choices=["indoor", "rough", "flat"], default="indoor",
+                    help="indoor = our fine-tuned flat policy (sim/train_go2_indoor.py); rough (height scan on the scene mesh) / flat = Isaac Lab pretrained")
 parser.add_argument("--checkpoint", default=None)
 parser.add_argument("--out", default=None)
 parser.add_argument("--seconds", type=float, default=30.0)
 parser.add_argument("--cmd_test", action="store_true", help="debug: fixed list of (vx, wz) commands, 3 s each")
+parser.add_argument("--scan_start", type=float, default=0.6, help="height-scan ray start above the base (m)")
 parser.add_argument("--plane", action="store_true", help="debug: flat ground plane instead of the scene (height reference)")
 from isaaclab.app import AppLauncher
 
@@ -88,7 +89,7 @@ print(f"[DEMO] spawn candidate x={sx:.2f} y={sy:.2f} yaw={np.degrees(syaw):.0f}d
 
 # ---------------- env cfg ----------------
 args.checkpoint = args.checkpoint or f"/workspace/autonav/data/checkpoints/go2_{args.policy}/checkpoint.pt"
-cfg = UnitreeGo2RoughEnvCfg_PLAY() if args.policy == "rough" else UnitreeGo2FlatEnvCfg_PLAY()
+cfg = UnitreeGo2RoughEnvCfg_PLAY() if args.policy == "rough" else UnitreeGo2FlatEnvCfg_PLAY()  # indoor = flat cfg
 cfg.curriculum.terrain_levels = None
 cfg.scene.num_envs = 1
 cfg.scene.env_spacing = 0.0
@@ -97,11 +98,11 @@ if not args.plane:
     cfg.scene.terrain = TerrainImporterCfg(prim_path="/World/ground", terrain_type="usd", usd_path=paths["usda"])
 else:
     cfg.scene.terrain = TerrainImporterCfg(prim_path="/World/ground", terrain_type="plane")
-if args.policy == "rough":  # the policy's height scan rays hit the merged collision mesh of the scene
+if args.policy == "rough" and not args.plane:  # the policy's height scan rays hit the merged collision mesh
     cfg.scene.height_scanner.mesh_prim_paths = ["/World/depth_mesh"]
     # rays normally start 20 m above the base; indoors that hits the ceiling, so start them 0.6 m above the base
     # (the observation is base_z - hit_z - 0.5, independent of where the rays start)
-    cfg.scene.height_scanner.offset.pos = (0.0, 0.0, 0.6)
+    cfg.scene.height_scanner.offset.pos = (0.0, 0.0, args.scan_start)
 cfg.scene.depth_mesh = AssetBaseCfg(
     prim_path="/World/depth_mesh", spawn=sim_utils.UsdFileCfg(usd_path=paths["depth_mesh"], visible=False)
 )
@@ -261,7 +262,7 @@ for k in range(total_steps):
             turn_start_step, turn_start_yaw = k, yaw_now
         # NB: the flat policy stands still for pure yaw commands (its stepping reward is gated on |v_xy| > 0.1),
         # so with it we turn while backing up slowly; the rough policy turns in place fine
-        turn_cmd = (0.0, 0.9 * turn_dir) if args.policy == "rough" else (-0.2, 0.9 * turn_dir)
+        turn_cmd = (0.0, 0.9 * turn_dir) if args.policy != "flat" else (-0.2, 0.9 * turn_dir)
         vx, wz = turn_cmd if turn_dir != 0.0 else (0.5, 0.0)
         if k < backup_until:
             phase, vx, wz = "explore_backup", -0.3, 0.0
@@ -293,6 +294,8 @@ for k in range(total_steps):
     f = contact.data.net_forces_w[0].norm(dim=-1).cpu().numpy()
     log.append(dict(t=round(k * dt, 3), phase=phase, pos=pos.round(3).tolist(), vx_cmd=vx, wz_cmd=wz, vx=float(vel[0]),
                     tilt=float(np.degrees(np.arccos(np.clip(-up[2], -1, 1)))), clearance=round(clr, 3),
+                    roll=float(np.degrees(np.arctan2(up[1], -up[2]))), pitch=float(np.degrees(np.arctan2(-up[0], -up[2]))),
+                    yaw=float(np.degrees(float(robot.data.heading_w[0]))), wz=wz_meas,
                     stopped=stopped, base_contact=float(f[base_idx]), nonfoot_contact=float(f[other_ids].max()),
                     safe=safe))
     if k % 2 == 1:
