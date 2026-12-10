@@ -27,6 +27,8 @@ previous step; one change at a time.
       IoU, vs. viewing distance. M2 baseline (Grounding DINO tiny boxes + depth, multi-view votes): P ~65 %, R ~30-36 %
       of seen objects @1 m. Levers: stronger open-vocab detector / SAM2 masks / CLIP re-scoring, mask-level multi-view
       voxel fusion, distance gating against 3DGS close-range blur, active re-observation.
+      Pass bar (agreed): precision >= 85 %, recall of seen objects >= 70 % before 3b. 3a runs in parallel with step 2
+      (offline evaluation on the GPU whenever the simulator is idle).
    b. **Semantic cost layer** merged into the costmap of step 2. Costs = class rules as the *initial prior*, overridden
       by *learned experience* (higher priority): traversal outcomes (passed / slowed / stuck / contact / fall) update a
       per-cell experience layer and a per-class trouble rate (Bayesian, weight grows with evidence count); cell
