@@ -1,0 +1,12 @@
+                 query          class  gt  self GT ok   SPL  short   path   time
+                   找椅子          chair   6  True False  0.00    1.1    0.2      4
+          find a table          table   3  True False  0.00    0.0    5.2     33
+                 沙发在哪里           sofa   1  True  True  0.00    0.0    0.6     12
+         go to the bed            bed   2 False False  0.00    2.2   15.4    208
+                 找一盆绿植          plant  19 False False  0.00    0.9    3.4     31
+           find a lamp           lamp  11 False  True  0.00   None    0.0      5
+                   找电视             tv   1 False False  0.00   None    0.0      0
+       find the toilet         toilet   1 False False  0.00   None    0.0      0
+                 去柜子那里        cabinet  21 False  True  0.00   None    0.0      0
+ find a chair near you          chair   6 False  True  0.00   None    0.0      0
+{"n": 10, "success_rate": 0.4, "self_reported_rate": 0.3, "spl": 0.0, "mean_time_s": 29.306, "precision_of_self_report": 0.3333333333333333}

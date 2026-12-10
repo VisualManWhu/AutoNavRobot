@@ -26,7 +26,7 @@ odometry), 10 queries per scene (`config/search_queries.txt`, zh/en). GT scoring
 | 840873 | Nav2 + watchdog + rescue | 2 / 10 | 6 / 10 | 33 % | 0.10 | 18 s |
 | 840873 | option 3 (room-tour planner) | 4 / 10 | 7 / 10 | 43 % | 0.06 | 57 s |
 | 840910 | option 3 (room-tour planner) | 3 / 10 | 7 / 10 | 29 % | 0.01 | 48 s |
-| 840910 | Nav2 + watchdog + rescue | see search_eval in outputs/m3/840910 | | | | |
+| 840910 | Nav2 + watchdog + rescue (candidates incl. TENTATIVE) | 1 / 5 valid (+5 invalid: sim hung after a rescue) | 3 / 5 | 33 % | 0 | 29 s |
 
 Success = the robot stops within 1.0 m of a GT instance of the queried class with it inside the front camera's
 +-45 deg FOV. SPL uses the geodesic distance on the GT occupancy map from the query's start pose; queries run back to
@@ -41,3 +41,11 @@ back, so a query often starts next to an object already (shortest path 0) - SPL 
 3. Verification is too lenient (self-report precision 29-43 %): "re-detected a landmark of that class within 1.5 m"
    accepts views where the object is not actually in front of the robot.
 4. Detector recall: built-in cabinets / wardrobes and small plants are rarely detected.
+
+## Reliability problems seen in these runs (not yet fixed)
+
+- `--rescue` can put the robot into geometry; one run's physics hung after a rescue (840910 search, t~300 s).
+- The containerised Nav2/search node sometimes misses latched /tf_static or /semantic_memory from the host
+  (DDS discovery between the root container and the host user), so a query run can start without memory / frames.
+  The 840873 rerun with TENTATIVE candidates crashed on this ("world" frame not found); its numbers above are from
+  the earlier run that used CONFIRMED candidates only.
