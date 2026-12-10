@@ -33,3 +33,21 @@ def floor_mask(depth_mesh_path, meta, shape, z_max=0.05):
     for p in poly:
         cv2.fillConvexPoly(mask, p, 1)
     return mask.astype(bool)
+
+
+def obstacle_mask(depth_mesh_path, meta, shape, z_lo=0.05, z_hi=0.45):
+    """bool mask over occupancy pixels covered by collision geometry in the robot's height band (z_lo..z_hi).
+    The InteriorGS occupancy.png misses some walls (e.g. exterior walls lying on the image border)."""
+    pts, tri = load_depth_mesh(depth_mesh_path)
+    s, mn, mx = meta["scale"], meta["min"], meta["max"]
+    H, W = shape
+    T = pts[tri]
+    z = T[:, :, 2]
+    T = T[(z.max(1) > z_lo) & (z.min(1) < z_hi)]
+    mask = np.zeros((H, W), np.uint8)
+    C = (T[:, :, 0] + mx[0]) / s - 0.5
+    R = (-T[:, :, 1] - mn[1]) / s - 0.5
+    for p in np.stack([C, R], -1).round().astype(np.int32):
+        cv2.fillConvexPoly(mask, p, 1)
+        cv2.polylines(mask, [p], True, 1, 1)  # vertical faces project to lines
+    return mask.astype(bool)

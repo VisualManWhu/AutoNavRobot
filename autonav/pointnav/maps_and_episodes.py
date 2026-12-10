@@ -65,22 +65,23 @@ def main():
                 f"occupied_thresh: 0.65\nfree_thresh: 0.25\n")
     # ---- episodes
     free = occ == 255
-    # only where the collision mesh has a floor (else the robot falls through), with a ~0.3 m floor margin for the body
-    fm_path = f"{a.map_out}/floor_mask.npy"
+    occ_map = occ.copy()
     if a.depth_mesh:
-        from autonav.pointnav.floor_mask import floor_mask
+        from autonav.pointnav.floor_mask import floor_mask, obstacle_mask
+        # (1) only where the collision mesh has a floor - elsewhere the robot falls through
         fm = floor_mask(a.depth_mesh, meta, occ.shape)
         fm = cv2.morphologyEx(fm.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8)) > 0
-        np.save(fm_path, fm)
-        k = int(round(0.3 / s))
-        fm_safe = cv2.erode(fm.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * k + 1, 2 * k + 1))) > 0
-        print(a.igs, f"free cells with floor: {(free & fm).sum() / free.sum():.2f}")
-        free = free & fm_safe
-        # GT map: floorless "free" cells are holes, not floor -> mark them occupied for the planner too
-        occ_map = occ.copy()
-        occ_map[(occ == 255) & ~fm] = 0
+        # (2) collision geometry at robot height that occupancy.png calls free (e.g. walls on the image border)
+        om = obstacle_mask(a.depth_mesh, meta, occ.shape)
+        np.save(f"{a.map_out}/floor_mask.npy", fm)
+        np.save(f"{a.map_out}/obstacle_mask.npy", om)
+        print(a.igs, f"free cells with floor: {(free & fm).sum() / free.sum():.2f}, "
+                     f"free cells with mesh obstacles: {(free & om).sum() / free.sum():.3f}")
+        # GT map = occupancy.png corrected with the collision mesh (holes and missing obstacles -> occupied)
+        occ_map[(occ == 255) & (~fm | om)] = 0
         Image.fromarray(occ_map.astype(np.uint8)).save(f"{a.map_out}/map.pgm")
-    clear = distance_transform_edt(free) * s
+        free = occ_map == 255
+    clear = distance_transform_edt(np.pad(free, 1))[1:-1, 1:-1] * s  # image border = obstacle
     lab, _ = label(free)
     main_c = lab == np.argmax(np.bincount(lab.ravel())[1:]) + 1
     ok = main_c & (clear >= 0.35)
