@@ -4,7 +4,8 @@
 #   scripts/run_pointnav.sh 0016_840873
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 IGS="${1:-0016_840873}"; SCENE="${IGS##*_}"
-OUT="$ROOT/outputs/pointnav/$SCENE"; REL="outputs/pointnav/$SCENE"
+TAG="${TAG:-}"  # e.g. TAG=_infl015 NAV2_PARAMS=/ws/config/nav2/variants/infl015.yaml for parameter variants
+OUT="$ROOT/outputs/pointnav/$SCENE$TAG"; REL="outputs/pointnav/$SCENE$TAG"
 mkdir -p "$OUT"; cd "$ROOT"
 source /opt/ros/jazzy/setup.bash
 source "$(dirname "$0")/ros_env.sh"
@@ -13,10 +14,10 @@ while sg docker -c "docker ps -a --format '{{.Names}}'" | grep -qE "^autonav-(si
 CONTAINER_NAME=autonav-sim sg docker -c "sim/run_in_isaaclab.sh sim/go2_ros2_bridge.py --scene $SCENE --record $REL/sim_view.mp4" >"$OUT/sim.log" 2>&1 &
 until grep -q "\[BRIDGE\] ready" "$OUT/sim.log" 2>/dev/null; do grep -q Traceback "$OUT/sim.log" && exit 1; sleep 2; done
 echo "[pointnav] sim ready"
-MAP_YAML=/ws/data/pointnav/$SCENE/map.yaml scripts/nav2_up.sh >"$OUT/nav2.log" 2>&1 &
+MAP_YAML=/ws/data/pointnav/$SCENE/map.yaml NAV2_PARAMS=${NAV2_PARAMS:-} scripts/nav2_up.sh >"$OUT/nav2.log" 2>&1 &
 until grep -q "lifecycle_manager_navigation.*Managed nodes are active" "$OUT/nav2.log" 2>/dev/null; do sleep 2; done
 echo "[pointnav] nav2 active"
 sg docker -c "docker exec --user $(id -u):$(id -g) -e HOME=/tmp -w /ws autonav-nav2 bash -c 'source /opt/ros/jazzy/setup.bash && python3 -m autonav.ros.pointnav_runner --episodes config/pointnav_$SCENE.json --log $REL/runs.json'" >"$OUT/runner.log" 2>&1
 echo "[pointnav] episodes done"
 scripts/sim_stop.sh
-.venv/bin/python -m autonav.pointnav.evaluate --scene "$SCENE" --igs "data/InteriorGS/$IGS" | tee "$OUT/summary.txt"
+.venv/bin/python -m autonav.pointnav.evaluate --scene "$SCENE$TAG" --igs "data/InteriorGS/$IGS" | tee "$OUT/summary.txt"
