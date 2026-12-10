@@ -54,7 +54,7 @@ class PerceptionNode(Node):
         os.makedirs(a.out, exist_ok=True)
         self.det = GroundingDinoDetector(box_thr=a.box_thr)
         self.get_logger().info(f"detector ready, prompt: {self.det.prompt}")
-        self.mem = SemanticMap3D()
+        self.mem = SemanticMap3D.load(a.memory_init) if a.memory_init else SemanticMap3D()
         self.tf = Buffer()
         self.tfl = TransformListener(self.tf, self)
         self.K = None
@@ -70,6 +70,7 @@ class PerceptionNode(Node):
         self.create_subscription(Image, "/camera/depth/image_raw", self.on_depth, qos_profile_sensor_data)
         self.create_subscription(String, "/explore/status", self.on_status, 10)
         self.pub = self.create_publisher(MarkerArray, "/semantic_map", 10)
+        self.pub_mem = self.create_publisher(String, "/semantic_memory", 10)  # JSON snapshot for other nodes
         self.writer = None
         if a.video:
             import imageio.v2 as imageio
@@ -107,7 +108,7 @@ class PerceptionNode(Node):
             return
         depth = self.depths[td]
         try:
-            T = tf_to_matrix(self.tf.lookup_transform("map", m.header.frame_id, Time(seconds=st.sec, nanoseconds=st.nanosec)))
+            T = tf_to_matrix(self.tf.lookup_transform(self.a.frame, m.header.frame_id, Time(seconds=st.sec, nanoseconds=st.nanosec)))
         except Exception as e:  # noqa: BLE001
             self.get_logger().warn(f"tf: {e}", throttle_duration_sec=5.0)
             return
@@ -137,6 +138,7 @@ class PerceptionNode(Node):
                                 dets=[dict(cls=d["cls"], score=round(d["score"], 3), box=[round(v, 1) for v in d["box"]],
                                            lm=i) for d, i in kept]))
         self.publish_markers()
+        self.pub_mem.publish(String(data=json.dumps(dict(frame=self.a.frame, t=t, landmarks=self.mem.snapshot()))))
         if self.writer is not None:
             self.writer.append_data(self.draw(rgb, kept))
         if self.n_kf % 20 == 0:
@@ -168,7 +170,7 @@ class PerceptionNode(Node):
             c = COLORS.get(s["label"], (1, 1, 1))
             alpha = 0.6 if s["state"] == CONFIRMED else 0.2
             box = Marker()
-            box.header.frame_id, box.header.stamp = "map", now
+            box.header.frame_id, box.header.stamp = self.a.frame, now
             box.ns, box.id, box.type, box.action = "objects", s["id"], Marker.CUBE, Marker.ADD
             box.pose.position.x, box.pose.position.y, box.pose.position.z = s["center"]
             box.pose.orientation.w = 1.0
@@ -206,6 +208,8 @@ def main():
     p.add_argument("--rate", type=float, default=2.0, help="keyframes per sim second")
     p.add_argument("--box_thr", type=float, default=0.35)
     p.add_argument("--no_video", dest="video", action="store_false")
+    p.add_argument("--memory_init", default=None, help="start from a saved memory.json (e.g. after exploration)")
+    p.add_argument("--frame", default="map", help="memory frame (scene world frame); 'world' when SLAM owns 'map'")
     a = p.parse_args()
     rclpy.init()
     n = PerceptionNode(a)
