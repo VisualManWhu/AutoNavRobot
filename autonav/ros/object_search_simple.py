@@ -80,6 +80,10 @@ class SimpleSearch(Node):
 
     def plan(self, p, goal_rc):
         s = self.grid.to_pixel(p[0], p[1])
+        if not self.grid.inside(*s) or self.grid_tight.blocked[s]:
+            # the robot stands where the GT map is blocked (e.g. in a door that the annotations have closed):
+            # start from the nearest free cell
+            s = self.grid_tight.nearest_free(*s, max_r=20, want_clear=0.0) or s
         path = self.grid.astar(s, goal_rc) or self.grid_tight.astar(s, goal_rc)
         if path is None:
             return None
@@ -88,28 +92,43 @@ class SimpleSearch(Node):
     def drive(self, path, final_yaw, timeout):
         t0 = self.now()
         pi, stuck, prog_xy, prog_t = 0, 0, None, t0
+        goal = path[-1]
         while self.now() - t0 < timeout:
             p = self.step()
             if p is None:
                 continue
+            dgoal = math.hypot(goal[0] - p[0], goal[1] - p[1])
+            if dgoal < 0.3:
+                break
             if prog_xy is None or math.hypot(p[0] - prog_xy[0], p[1] - prog_xy[1]) > 0.25:
                 prog_xy, prog_t = p[:2], self.now()
-            elif self.now() - prog_t > 6.0:
+            elif self.now() - prog_t > 8.0:
+                if dgoal < 1.0:  # close enough to look at the object from here
+                    break
                 stuck += 1
-                if stuck > 3:
+                if stuck > 5:
                     return False
+                # back off, turn a little, replan from here
                 for _ in range(30):
                     self.step(-0.3, 0.0)
+                for _ in range(20):
+                    self.step(0.0, 0.7 if stuck % 2 else -0.7)
+                rc = self.grid.to_pixel(*goal)
+                new_path = self.plan(self.pose(), rc)
+                if new_path:
+                    path, pi = new_path, 0
                 prog_t = self.now()
+                continue
             while pi < len(path) - 1 and math.hypot(path[pi][0] - p[0], path[pi][1] - p[1]) < 0.5:
                 pi += 1
-            if math.hypot(path[-1][0] - p[0], path[-1][1] - p[1]) < 0.3:
-                break
             err = wrap(math.atan2(path[pi][1] - p[1], path[pi][0] - p[0]) - p[2])
-            if abs(err) > math.radians(50) or self.front_min < 0.35:
-                self.step(0.0, math.copysign(0.7, err if abs(err) > 0.05 else 1.0))
+            if abs(err) > math.radians(50):
+                self.step(0.0, math.copysign(0.7, err))
+            elif self.front_min < 0.30:  # something right in front: step back instead of pushing into it
+                for _ in range(10):
+                    self.step(-0.25, 0.0)
             else:
-                v = 0.45 * max(0.3, math.cos(err)) * min(1.0, max(0.4, (self.front_min - 0.35) / 0.6))
+                v = 0.45 * max(0.3, math.cos(err)) * min(1.0, max(0.4, (self.front_min - 0.30) / 0.6))
                 self.step(v, float(np.clip(1.5 * err, -0.8, 0.8)))
         else:
             return False
@@ -169,7 +188,15 @@ class SimpleSearch(Node):
                 rec["tries"].append(dict(id=lm["id"], ok=False, reason="no viewpoint"))
                 continue
             ok = self.drive(vp[0], vp[1], timeout=max(60.0, 15 * len(vp[0]) * 0.15))
-            v = self.verified(rec["cls"], lm, self.now()) if ok else None
+            t_arr = self.now()
+            v = self.verified(rec["cls"], lm, t_arr) if ok else None
+            for sweep in ((0.6, 25), (-0.6, 50)) if ok and v is None else ():  # look a bit left / right
+                for _ in range(sweep[1]):
+                    self.step(0.0, sweep[0])
+                self.step(0, 0)
+                v = self.verified(rec["cls"], lm, t_arr, wait_s=2.5)
+                if v is not None:
+                    break
             rec["tries"].append(dict(id=lm["id"], ok=ok, verified=v is not None))
             if v is not None:
                 rec.update(found=True, landmark=v)
