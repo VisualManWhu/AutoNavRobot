@@ -245,6 +245,9 @@ reset_req = {"pose": None}
 node.create_subscription(StringMsg, "/reset_pose",  # "x y yaw" in the scene world frame (evaluation start poses)
                          lambda m: reset_req.__setitem__("pose", [float(v) for v in m.data.split()]), qos_rel)
 pub_rescues = node.create_publisher(Int32, "/rescue_count", qos_rel)
+stop_req = {"stop": False}
+node.create_subscription(StringMsg, "/sim_shutdown",  # graceful stop: finish the step, close the video, exit
+                         lambda m: stop_req.__setitem__("stop", True), qos_rel)
 
 
 def stamp(t):
@@ -547,6 +550,9 @@ while simulation_app.is_running():
         print(f"[BRIDGE] t={t:6.1f}s rtf={t / wall:.2f} odom=({p_o[0]:.2f},{p_o[1]:.2f}) cmd=({vx:.2f},{vy:.2f},{wz:.2f}) "
               f"published rgb/depth={stats['rgb']} scan={stats['scan']} odom={stats['odom']}")
     if args.duration and t >= args.duration:
+        break
+    if stop_req["stop"]:
+        print(f"[BRIDGE] t={t:.1f}s shutdown requested")
         break
     if not args.no_realtime:
         rest = dt - (time.monotonic() - t_step)

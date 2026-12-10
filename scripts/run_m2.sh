@@ -29,7 +29,7 @@ echo "[m2] exploration finished"
 sleep 3
 kill -INT $PERC_PID 2>/dev/null   # perception saves memory/keyframes on SIGINT (normally it already exited on "done")
 wait $PERC_PID
-sg docker -c "docker kill $NAME" >/dev/null 2>&1
+scripts/sim_stop.sh $NAME
 grep "\[BRIDGE\] t=" "$OUT/sim.log" | tail -1
 .venv/bin/python -m autonav.eval.eval_memory --mem "$OUT/memory.json" --keyframes "$OUT/keyframes.json" \
   --labels "data/InteriorGS/$IGS/labels.json" --out "$OUT/eval" | tee "$OUT/eval.txt"

@@ -4,4 +4,4 @@
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 NAME=${NAV2_CONTAINER:-autonav-nav2}
 sg docker -c "docker kill $NAME" >/dev/null 2>&1
-exec sg docker -c "docker run --rm --name $NAME --network host --ipc host --user $(id -u):$(id -g) -e HOME=/tmp -e ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0} -v $ROOT:/ws -w /ws autonav-nav2:jazzy /ws/scripts/nav2_inner.sh"
+exec sg docker -c "docker run --rm --name $NAME --network host --ipc host --user $(id -u):$(id -g) -e HOME=/tmp -e MAP_YAML=${MAP_YAML:-} -e ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0} -v $ROOT:/ws -w /ws autonav-nav2:jazzy /ws/scripts/nav2_inner.sh"

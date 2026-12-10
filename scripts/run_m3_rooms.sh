@@ -23,7 +23,7 @@ until grep -q "detector ready" "$OUT/search_perception.log" 2>/dev/null; do slee
 .venv/bin/python -m autonav.ros.object_search_simple --igs "data/InteriorGS/$IGS" --queries_file config/search_queries.txt --starts config/search_starts_$SCENE.json \
   --log "$OUT/search.json" >"$OUT/search.log" 2>&1
 kill -INT $PERC 2>/dev/null; wait $PERC
-sg docker -c "docker kill $NAME" >/dev/null 2>&1
+scripts/sim_stop.sh $NAME
 .venv/bin/python -m autonav.eval.eval_memory --mem "$OUT/memory.json" --keyframes "$OUT/keyframes.json" \
   --labels "data/InteriorGS/$IGS/labels.json" --out "$OUT/eval" > "$OUT/eval.txt"
 .venv/bin/python -m autonav.eval.eval_search --search "$OUT/search.json" --igs "data/InteriorGS/$IGS" --out "$OUT/search_eval.json" > "$OUT/search_eval.txt"

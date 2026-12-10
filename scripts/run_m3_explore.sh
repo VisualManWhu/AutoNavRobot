@@ -17,6 +17,6 @@ sg docker -c "docker exec --user $(id -u):$(id -g) -e HOME=/tmp -w /ws autonav-n
 echo "[m3] exploration finished"
 sleep 3; kill -INT $PERC 2>/dev/null; wait $PERC
 # keep the sim + Nav2 running if KEEP_UP=1 (object search runs next)
-[ "${KEEP_UP:-0}" = "1" ] || sg docker -c "docker kill autonav-sim autonav-nav2" >/dev/null 2>&1
+[ "${KEEP_UP:-0}" = "1" ] || scripts/sim_stop.sh
 .venv/bin/python -m autonav.eval.eval_memory --mem "$OUT/memory.json" --keyframes "$OUT/keyframes.json" \
   --labels "data/InteriorGS/$IGS/labels.json" --out "$OUT/eval" | tee "$OUT/eval.txt"
