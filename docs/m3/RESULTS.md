@@ -71,3 +71,16 @@ Findings:
 - The strict geometric check works, but the detector's class confusions pass it (840910: a side table accepted as a
   chair, a chair as a plant, a sofa as a chair). Next: verify the crop with a stronger model.
 - The robot often stops ~1.1 m from the edge of large objects (sofa, bed): success @1.5 m is reported as well.
+
+## b: obstacle-aware locomotion (840873, same 9 start poses, Nav2 + watchdog, strict verification)
+
+| configuration | queries | GT success @1.0 m | self-reported (correct) | SPL | falls | wedged rescues |
+|---|---|---|---|---|---|---|
+| v2, no stop zone (round 3) | 9 | 0 | 0 | 0 | 24 | 28 |
+| v2 + collision_monitor stop zone (L1 /scan_l1 + /scan, ~8 cm) | 9 | 1 | 1 (1) | 0.02 | 15 | 20 |
+| indoor_rough (height scan, trained in clutter) + stop zone | 7 (stopped at the 2 h limit) | 0 | 0 | 0 | 46 | 7 |
+
+- The stop zone helps a little (34 vs 52 incidents, first verified correct find).
+- The perceptive policy gets wedged much less (7 vs 20) but falls far more (46 in 7 queries): the indoor scan sees
+  furniture edges as terrain steps, and 800 iterations in box/clutter terrain did not make it stable around them.
+  Not adopted; v2 + stop zone is the current default.
