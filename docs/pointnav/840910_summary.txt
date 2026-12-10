@@ -1,0 +1,13 @@
+scene 840910: 21 episodes
+   bin   n  success   SPL time(s, succ) falls recov
+   2-4   7   7/7     0.92          10.7     0     0
+   4-8   7   5/7     0.68          22.6     0     9
+    >8   7   3/7     0.41          35.7     1    31
+   all  21  15/21    0.67          19.7     1    40
+failures:
+  ep 10 (4-8 m): stuck near door (1.0 m from goal)
+  ep 13 (4-8 m): stuck near door (2.2 m from goal)
+  ep 14 (>8 m): stuck near door (7.6 m from goal)
+  ep 15 (>8 m): stuck near door (1.8 m from goal)
+  ep 19 (>8 m): stuck near door (2.2 m from goal)
+  ep 20 (>8 m): stuck near door (1.1 m from goal)

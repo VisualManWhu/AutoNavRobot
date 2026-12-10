@@ -219,6 +219,10 @@ def main():
         L, p = r["shortest_m"], max(r["path_m"], 1e-6)
         r["spl"] = (L / max(p, L)) if succ else 0.0
         r["reason"] = classify(r, gt_all, mv)
+        # time to first come within 0.3 m of the goal (Nav2's own goal checker may keep fine-positioning longer)
+        gx, gy = r["goal"]
+        hit = [p[0] for p in r["traj"] if math.hypot(p[1] - gx, p[2] - gy) <= 0.3]
+        r["time_reach_s"] = round(hit[0] - r["t_start"], 1) if (succ and hit) else None
         tiles.append(plot_episode(mv, r, f"{out}/plots/ep_{r['id']:02d}.png"))
         rows.append(r)
     by = defaultdict(list)
@@ -231,7 +235,7 @@ def main():
         R = rows if b == "all" else by[b]
         S = [r for r in R if r["result"] == "success"]
         lines.append(f"{b:>6} {len(R):3d} {len(S):3d}/{len(R):<3d}  {np.mean([r['spl'] for r in R]):5.2f} "
-                     f"{(np.mean([r['time_s'] for r in S]) if S else float('nan')):13.1f} "
+                     f"{(np.mean([r['time_reach_s'] or r['time_s'] for r in S]) if S else float('nan')):13.1f} "
                      f"{sum(r['falls'] for r in R):5d} {sum(r['recoveries'] for r in R):5d}")
     lines.append("failures:")
     for r in rows:

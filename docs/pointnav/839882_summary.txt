@@ -1,0 +1,7 @@
+scene 839882: 21 episodes
+   bin   n  success   SPL time(s, succ) falls recov
+   2-4   7   7/7     1.00          19.1     0     0
+   4-8   7   7/7     1.00          29.6     0     1
+    >8   7   7/7     0.96          50.2     0     0
+   all  21  21/21    0.99          33.0     0     1
+failures:
