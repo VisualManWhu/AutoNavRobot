@@ -24,6 +24,13 @@ from nav2_msgs.action import NavigateToPose
 from nav_msgs.msg import Path
 from rclpy.time import Time
 from std_msgs.msg import Int32, String
+import base64
+import os
+import zlib
+
+import numpy as np
+from nav_msgs.msg import OccupancyGrid
+from rclpy.qos import DurabilityPolicy, QoSProfile
 
 from autonav.ros.frontier_explorer import FrontierExplorer
 
@@ -37,6 +44,14 @@ class PointNavRunner(FrontierExplorer):
         self.plans = []
         self.create_subscription(Path, "/plan", self.on_plan, 10)
         self.rec = None
+        # costmap / scan recording for the video panels (costmaps.jsonl next to runs.json)
+        self.local_cm = None
+        qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.create_subscription(OccupancyGrid, "/local_costmap/costmap", lambda m: setattr(self, "local_cm", m), qos)
+        self.cm_file = open(os.path.join(os.path.dirname(a.log) or ".", "costmaps.jsonl"), "a")
+        self.cm_last = {"local": -1e9, "global": -1e9, "scan": -1e9}
+        self.cm_gstamp = None
+        self._last_tick = -1e9
 
     def on_plan(self, m):
         if self.rec is not None and len(m.poses) > 1:
@@ -45,29 +60,64 @@ class PointNavRunner(FrontierExplorer):
             pts.append([round(m.poses[-1].pose.position.x, 3), round(m.poses[-1].pose.position.y, 3)])
             self.rec["plans"].append(dict(t=round(self.now(), 2), pts=pts))
 
+    @staticmethod
+    def _grid(m):
+        d = np.asarray(m.data, np.int8).astype(np.uint8).tobytes()
+        return dict(res=round(m.info.resolution, 4), w=m.info.width, h=m.info.height,
+                    ox=round(m.info.origin.position.x, 3), oy=round(m.info.origin.position.y, 3),
+                    data=base64.b64encode(zlib.compress(d, 6)).decode())
+
+    def log_costmaps(self, t):
+        """local costmap @2 Hz, global costmap @0.5 Hz (when it changed), /scan_l1 @2 Hz (robot frame)."""
+        try:
+            if self.local_cm is not None and t - self.cm_last["local"] >= 0.5:
+                self.cm_file.write(json.dumps(dict(t=round(t, 2), kind="local", **self._grid(self.local_cm))) + "\n")
+                self.cm_last["local"] = t
+            g = self.costmap
+            if g is not None and t - self.cm_last["global"] >= 2.0:
+                st = (g.header.stamp.sec, g.header.stamp.nanosec)
+                if st != self.cm_gstamp:
+                    self.cm_file.write(json.dumps(dict(t=round(t, 2), kind="global", **self._grid(g))) + "\n")
+                    self.cm_gstamp = st
+                self.cm_last["global"] = t
+            if self.scan_l1 is not None and t - self.cm_last["scan"] >= 0.5:
+                a, r = self.scan_l1
+                ok = np.isfinite(r) & (r < 6.0)
+                self.cm_file.write(json.dumps(dict(t=round(t, 2), kind="scan_l1",
+                                                   a=np.round(a[ok], 3).tolist(), r=np.round(r[ok], 3).tolist())) + "\n")
+                self.cm_last["scan"] = t
+            self.cm_file.flush()
+        except Exception as e:  # noqa: BLE001  (recording must never break a run)
+            self.get_logger().warn(f"costmap log: {e}", throttle_duration_sec=30.0)
+
     def log_state(self, s):
         if self.rec is not None and (not self.rec["states"] or self.rec["states"][-1]["s"] != s):
             self.rec["states"].append(dict(t=round(self.now(), 2), s=s))
 
+    def tick(self):
+        """trajectory @10 Hz (+ costmaps / scans for the video panels) while an episode runs."""
+        if self.rec is None:
+            return
+        t = self.now()
+        if t - self._last_tick < 0.1:
+            return
+        self._last_tick = t
+        p = self.pose(retries=1)
+        if p:
+            tr = self.rec["traj"]
+            if tr:
+                self.rec["path_m"] += math.hypot(p[0] - tr[-1][1], p[1] - tr[-1][2])
+            tr.append([round(t, 2), round(p[0], 3), round(p[1], 3), round(p[2], 3)])
+            self.log_costmaps(t)
+            if self.rec["goal_t"] is None and math.hypot(p[0] - self.rec["goal"][0], p[1] - self.rec["goal"][1]) <= 0.3:
+                self.rec["goal_t"] = t
+
     def wait(self, fut, timeout):
         """Spin until fut is done, logging the trajectory at ~10 Hz (overrides the explorer's version)."""
         t0 = time.monotonic()
-        last_t = -1.0
         while not fut.done() and time.monotonic() - t0 < timeout:
             rclpy.spin_once(self, timeout_sec=0.05)
-            if self.rec is not None:
-                t = self.now()
-                if t - last_t >= 0.1:
-                    p = self.pose(retries=1)
-                    if p:
-                        tr = self.rec["traj"]
-                        if tr:
-                            self.rec["path_m"] += math.hypot(p[0] - tr[-1][1], p[1] - tr[-1][2])
-                        tr.append([round(t, 2), round(p[0], 3), round(p[1], 3), round(p[2], 3)])
-                        if self.rec["goal_t"] is None and math.hypot(p[0] - self.rec["goal"][0],
-                                                                    p[1] - self.rec["goal"][1]) <= 0.3:
-                            self.rec["goal_t"] = t
-                    last_t = t
+            self.tick()
         return fut.done()
 
     def recover(self):
@@ -121,6 +171,7 @@ class PointNavRunner(FrontierExplorer):
         t0 = self.now()
         while self.now() - t0 < s:
             rclpy.spin_once(self, timeout_sec=0.05)
+            self.tick()
 
 
 def main():
