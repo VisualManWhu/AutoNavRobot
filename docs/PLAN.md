@@ -40,3 +40,13 @@ previous step; one change at a time.
    controller + collision monitor execute and guard).
 6. **Back to object search** and changing-environment experiments (moved / added / removed objects) on top of the
    spatial memory.
+
+## Side issues to revisit later (do not change the plan above)
+
+- **Detecting empty openings (doorways).** An opening has no surface, so it is inferred from what bounds it: the
+  current skill finds a short narrow gap between jambs in the range-hit grid along the planned path (shortest chord
+  -> axis / width / centre) and uses Grounding DINO "door / doorway / door frame" on RGB only as a label and
+  cross-check. Open points for later: frameless openings and archways, half-open / swinging door leaves, openings
+  seen only from far or at grazing angles, narrow furniture gaps vs. real doors, a dedicated opening detector
+  (semantic segmentation of the "opening" region or a learned passability head) and its precision / recall against
+  the labelled doors.
