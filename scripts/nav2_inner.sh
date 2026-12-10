@@ -3,7 +3,10 @@
 #   default: slam_toolbox (online map from /scan) + Nav2
 #   MAP_YAML=/ws/data/pointnav/<id>/map.yaml: static GT map via map_server (no SLAM) + Nav2
 source /opt/ros/jazzy/setup.bash
-if [ -n "${MAP_YAML:-}" ]; then
+if [ -n "${MAP_YAML:-}" ] && [ -n "${MEMORY_MAP:-}" ]; then
+  # updatable navigation memory (prior = MAP_YAML) instead of a static map_server
+  cd /ws && python3 -m autonav.ros.nav_memory_node --prior $MAP_YAML --save "$MEMORY_MAP" &
+elif [ -n "${MAP_YAML:-}" ]; then
   ros2 run nav2_map_server map_server --ros-args -p yaml_filename:=$MAP_YAML -p use_sim_time:=true &
   ros2 run nav2_lifecycle_manager lifecycle_manager --ros-args -r __node:=lifecycle_manager_map \
     -p use_sim_time:=true -p autostart:=true -p node_names:="['map_server']" &

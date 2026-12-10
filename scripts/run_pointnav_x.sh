@@ -14,7 +14,7 @@ while sg docker -c "docker ps -a --format '{{.Names}}'" | grep -qE "^autonav-(si
 CONTAINER_NAME=autonav-sim sg docker -c "sim/run_in_isaaclab.sh sim/go2_ros2_bridge.py --scene $SCENE --record $REL/sim_view.mp4" >"$OUT/sim.log" 2>&1 &
 until grep -q "\[BRIDGE\] ready" "$OUT/sim.log" 2>/dev/null; do grep -q Traceback "$OUT/sim.log" && exit 1; sleep 2; done
 echo "[pointnav] sim ready"
-MAP_YAML=/ws/data/pointnav/${MAP_NAME:-$SCENE}/map.yaml NAV2_PARAMS=${NAV2_PARAMS:-} scripts/nav2_up.sh >"$OUT/nav2.log" 2>&1 &
+MAP_YAML=/ws/data/pointnav/${MAP_NAME:-$SCENE}/map.yaml NAV2_PARAMS=${NAV2_PARAMS:-} MEMORY_MAP=${MEMORY_MAP:+/ws/$REL/nav_memory.npz} scripts/nav2_up.sh >"$OUT/nav2.log" 2>&1 &
 until grep -q "lifecycle_manager_navigation.*Managed nodes are active" "$OUT/nav2.log" 2>/dev/null; do sleep 2; done
 echo "[pointnav] nav2 active"
 if [ -n "${RGB_DOORS:-}" ]; then .venv/bin/python -m autonav.ros.door_rgb_node --out "$OUT" >"$OUT/door_rgb.log" 2>&1 & RGBPID=$!; fi

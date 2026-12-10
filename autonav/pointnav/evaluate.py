@@ -96,7 +96,7 @@ class CostLog:
 
     def __init__(self, path):
         import bisect  # noqa: F401
-        self.rec = {"local": [], "global": [], "scan_l1": []}
+        self.rec = {"local": [], "global": [], "scan_l1": [], "experience": []}
         if os.path.exists(path):
             for ln in open(path):
                 try:
@@ -167,6 +167,24 @@ def overlay_grid(img, mv, rec, g, alpha_scale=1.0):
     img[r0:r1, c0:c1] = (sub * (1 - al) + rgb[rr, cc].astype(np.float32) * al).astype(np.uint8)
 
 
+def overlay_experience(img, mv, rec, g):
+    if abs(rec["res"] - mv.s) > 1e-6:
+        return
+    col0 = int(round((rec["ox"] + mv.mx[0]) / mv.s))
+    row_top = int(round((-(rec["oy"] + rec["h"] * rec["res"]) - mv.mn[1]) / mv.s))
+    e = np.flipud(g)
+    H, W = img.shape[:2]
+    r0, c0 = max(0, row_top), max(0, col0)
+    r1, c1 = min(H, row_top + e.shape[0]), min(W, col0 + e.shape[1])
+    if r1 <= r0 or c1 <= c0:
+        return
+    sub = e[r0 - row_top:r1 - row_top, c0 - col0:c1 - col0]
+    view = img[r0:r1, c0:c1]
+    for val, col, al in ((30, (150, 230, 150), 0.35), (60, (200, 150, 255), 0.5), (100, (180, 0, 180), 0.7)):
+        m = (sub == val) & mv.free[r0:r1, c0:c1]
+        view[m] = (view[m] * (1 - al) + np.array(col) * al).astype(np.uint8)
+
+
 FOOT = (0.34, 0.19)
 
 
@@ -191,6 +209,9 @@ def nav_panel(mv, run, t, costlog, size=(960, 480)):
     gl = costlog.get("global", t)
     if gl is not None:
         overlay_grid(comp, mv, gl[0], gl[1], 0.8)
+    ex = costlog.get("experience", t, max_age=1e9)
+    if ex is not None:  # nav memory experience: SAFE (driven) light green, NEAR pink, DANGER magenta
+        overlay_experience(comp, mv, ex[0], ex[1])
     lc = costlog.get("local", t)
     if lc is not None:
         overlay_grid(comp, mv, lc[0], lc[1], 1.0)
@@ -253,7 +274,8 @@ def nav_panel(mv, run, t, costlog, size=(960, 480)):
     ly = iy0 + IW + 18
     for i, (col, txt) in enumerate((((0, 0, 200), "live obstacle"), ((0, 80, 255), "inscribed"), ((40, 180, 255), "inflation"),
                                     ((255, 140, 0), "global plan"), ((40, 160, 40), "trajectory"),
-                                    ((0, 0, 255), "L1 scan"), ((200, 0, 200), "passage"))):
+                                    ((0, 0, 255), "L1 scan"), ((200, 0, 200), "passage"),
+                                    ((150, 230, 150), "driven (safe)"), ((180, 0, 180), "danger"))):
         x = ix0 + (i % 4) * 88
         y = ly + (i // 4) * 18
         cv2.rectangle(out, (x, y - 9), (x + 10, y + 1), col, -1)

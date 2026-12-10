@@ -51,6 +51,9 @@ class PointNavRunner(FrontierExplorer):
         self.cm_file = open(os.path.join(os.path.dirname(a.log) or ".", "costmaps.jsonl"), "a")
         self.cm_last = {"local": -1e9, "global": -1e9, "scan": -1e9}
         self.cm_gstamp = None
+        self.exp_grid = None  # nav memory experience layer (if the memory node runs)
+        self.create_subscription(OccupancyGrid, "/nav_memory/experience", lambda m: setattr(self, "exp_grid", m), qos)
+        self.cm_last["experience"] = -1e9
         self._last_tick = -1e9
 
     def on_plan(self, m):
@@ -80,6 +83,9 @@ class PointNavRunner(FrontierExplorer):
                     self.cm_file.write(json.dumps(dict(t=round(t, 2), kind="global", **self._grid(g))) + "\n")
                     self.cm_gstamp = st
                 self.cm_last["global"] = t
+            if self.exp_grid is not None and t - self.cm_last["experience"] >= 2.0:
+                self.cm_file.write(json.dumps(dict(t=round(t, 2), kind="experience", **self._grid(self.exp_grid))) + "\n")
+                self.cm_last["experience"] = t
             if self.scan_l1 is not None and t - self.cm_last["scan"] >= 0.5:
                 a, r = self.scan_l1
                 ok = np.isfinite(r) & (r < 6.0)
