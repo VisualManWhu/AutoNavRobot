@@ -41,7 +41,7 @@ def load_gt(path):
     out = []
     for o in json.load(open(path)):
         cls = LABEL_TO_CLASS.get(o["label"].strip().lower())
-        if cls is None:
+        if cls is None or "bounding_box" not in o:
             continue
         b = np.array([[p["x"], p["y"], p["z"]] for p in o["bounding_box"]])
         lo, hi = b.min(0), b.max(0)

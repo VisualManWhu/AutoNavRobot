@@ -202,7 +202,7 @@ def main():
     # all labelled objects count as "things the robot can get stuck on"
     gt_all = []
     for o in json.load(open(f"{a.igs}/labels.json")):
-        if o["label"].lower() in ("wall", "floor", "ceiling", "downlights", "window", "chandelier", "ceiling lamp"):
+        if "bounding_box" not in o or o["label"].lower() in ("wall", "floor", "ceiling", "downlights", "window", "chandelier", "ceiling lamp"):
             continue
         b = np.array([[p["x"], p["y"], p["z"]] for p in o["bounding_box"]])
         if b[:, 2].min() > 0.5:
