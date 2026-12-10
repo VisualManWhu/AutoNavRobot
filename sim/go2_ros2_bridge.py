@@ -357,9 +357,13 @@ while simulation_app.is_running():
             hits_w = lidar.data.ray_hits_w[0, :, :2]
             rel_w = hits_w - pw_now
             dist_w = torch.linalg.norm(rel_w, dim=-1)
-            dist_w = torch.where(torch.isfinite(dist_w), dist_w, torch.full_like(dist_w, 20.0))
-            j = int(torch.argmax(torch.clamp(dist_w, max=3.0) + 0.01 * torch.rand_like(dist_w)))
-            dirv = rel_w[j] / max(float(dist_w[j]), 1e-3)
+            fin_w = torch.isfinite(dist_w)
+            if bool(fin_w.any()):  # most open direction among rays that hit something (misses have inf coords)
+                score = torch.where(fin_w, torch.clamp(dist_w, max=3.0), torch.full_like(dist_w, -1.0))
+                j = int(torch.argmax(score + 0.01 * torch.rand_like(dist_w)))
+                dirv = rel_w[j] / max(float(dist_w[j]), 1e-3)
+            else:
+                dirv = -torch.tensor([math.cos(hq_now), math.sin(hq_now)], device=env.device)
             with torch.inference_mode():
                 pose = robot.data.default_root_state[:, :7].clone()
                 pose[:, :2] = pw_now + 0.4 * dirv
