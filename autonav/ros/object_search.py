@@ -67,7 +67,9 @@ class ObjectSearch(FrontierExplorer):
     def viewpoint(self, lm):
         """Point ~0.8 m outside the object's footprint on the robot's side, facing the object (map frame)."""
         cx, cy = self.world_to_map(lm["center"][0], lm["center"][1])
-        p = self.pose()
+        p = self.pose(retries=200)
+        if p is None:
+            return None
         ang = math.atan2(p[1] - cy, p[0] - cx)
         half = 0.5 * max(lm["extent"][0], lm["extent"][1])
         best = None
