@@ -49,3 +49,25 @@ back, so a query often starts next to an object already (shortest path 0) - SPL 
   (DDS discovery between the root container and the host user), so a query run can start without memory / frames.
   The 840873 rerun with TENTATIVE candidates crashed on this ("world" frame not found); its numbers above are from
   the earlier run that used CONFIRMED candidates only.
+
+## Round 3 (strict verification + start-pose protocol, 2026-12-10)
+
+Changes: unified DDS (UDPv4 everywhere, Nav2 container as host user, /tf_static re-sent every 2 s; 5/5 checks
+received the `world` frame and /semantic_memory within 0.1-2.9 s); strict arrival verification
+(`autonav/nav/verify.py`); each query starts from a seeded random free pose >= 3 m geodesic from any GT instance of
+the class (2 / 1.5 m for crowded classes, skipped if impossible: cabinets in both scenes, lamps in 840910);
+GT success = base within 1.0 m (and 1.5 m) of a GT footprint with the object within +-45 deg of the heading.
+
+| scene | navigation | valid queries | GT success @1.0 m | @1.5 m | self-reported | precision of self-report | SPL | mean time | falls + rescues |
+|---|---|---|---|---|---|---|---|---|---|
+| 840873 | Nav2 + watchdog | 9 | 0 | 0 | 0 | — | 0 | 76 s | 51 |
+| 840873 | room-tour A* (GT map) | 9 | 0 | 0 | 1 | 0 % | 0 | 107 s | 15 |
+| 840910 | Nav2 + watchdog | 8 | 0 | 2 | 3 | 0 % | 0 | 103 s | 14 |
+| 840910 | room-tour A* (GT map) | 8 | 1 | 2 | 5 | 20 % | 0.09 | 41 s | 0 |
+
+Findings:
+- With honest starts (>= 3 m away) the dog rarely reaches the object; in 840873 it is rescued 15-51 times per 9
+  queries (wedged among furniture / doors). Locomotion + local avoidance is the bottleneck.
+- The strict geometric check works, but the detector's class confusions pass it (840910: a side table accepted as a
+  chair, a chair as a plant, a sofa as a chair). Next: verify the crop with a stronger model.
+- The robot often stops ~1.1 m from the edge of large objects (sofa, bed): success @1.5 m is reported as well.
