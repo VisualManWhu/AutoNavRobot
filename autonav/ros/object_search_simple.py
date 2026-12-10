@@ -25,6 +25,8 @@ from std_msgs.msg import String
 from tf2_ros import Buffer, TransformListener
 
 from autonav.nav.nl_query import parse_query
+from autonav.nav.verify import ArrivalVerifier
+from std_msgs.msg import Int32
 from autonav.nav.room_tour import OccGrid
 
 
@@ -46,6 +48,11 @@ class SimpleSearch(Node):
         self.create_subscription(String, "/semantic_memory", lambda m: setattr(self, "memory", json.loads(m.data)), 10)
         self.front_min = 10.0
         self.create_subscription(LaserScan, "/scan_l1", self.on_scan, qos_profile_sensor_data)
+        self.verifier = ArrivalVerifier()
+        self.create_subscription(String, "/detections", lambda m: self.verifier.on_msg(m.data), 10)
+        self.rescues = 0
+        self.create_subscription(Int32, "/rescue_count", lambda m: setattr(self, "rescues", m.data), 10)
+        self.pub_reset = self.create_publisher(String, "/reset_pose", 10)
         self.path_len = 0.0
         self.last_p = None
 
@@ -157,14 +164,32 @@ class SimpleSearch(Node):
                     return path, math.atan2(cy - y, cx - x)
         return None
 
-    def verified(self, cls, lm, t_arr, wait_s=4.0):
+    def face(self, wx, wy, tol=0.12, max_s=8.0):
         t0 = self.now()
-        while self.now() - t0 < wait_s:
-            self.step()
-            for l in (self.memory or {}).get("landmarks", []):
-                if l["label"] == cls and l["last_seen"] >= t_arr - 0.2 and \
-                        math.hypot(l["center"][0] - lm["center"][0], l["center"][1] - lm["center"][1]) < 1.5:
-                    return l
+        while self.now() - t0 < max_s:
+            p = self.step()
+            if p is None:
+                continue
+            err = wrap(math.atan2(wy - p[1], wx - p[0]) - p[2])
+            if abs(err) < tol:
+                break
+            self.step(0.0, math.copysign(0.6, err))
+        self.step(0, 0)
+
+    def verified(self, cls, lm, t_arr, wait_s=3.0):
+        """Strict check (autonav.nav.verify) after facing the landmark; look a bit left / right if needed."""
+        self.face(lm["center"][0], lm["center"][1])
+        for turn in (0.0, 0.45, -0.9):
+            if turn:
+                p = self.pose()
+                if p:
+                    self.face(p[0] + math.cos(p[2] + turn), p[1] + math.sin(p[2] + turn))
+            t_check = self.now()
+            while self.now() - t_check < wait_s:
+                self.step()
+                v = self.verifier.check(cls, lm, t_check)
+                if v is not None:
+                    return v
         return None
 
     def search(self, query, budget):
@@ -188,15 +213,7 @@ class SimpleSearch(Node):
                 rec["tries"].append(dict(id=lm["id"], ok=False, reason="no viewpoint"))
                 continue
             ok = self.drive(vp[0], vp[1], timeout=max(60.0, 15 * len(vp[0]) * 0.15))
-            t_arr = self.now()
-            v = self.verified(rec["cls"], lm, t_arr) if ok else None
-            for sweep in ((0.6, 25), (-0.6, 50)) if ok and v is None else ():  # look a bit left / right
-                for _ in range(sweep[1]):
-                    self.step(0.0, sweep[0])
-                self.step(0, 0)
-                v = self.verified(rec["cls"], lm, t_arr, wait_s=2.5)
-                if v is not None:
-                    break
+            v = self.verified(rec["cls"], lm, self.now()) if ok else None
             rec["tries"].append(dict(id=lm["id"], ok=ok, verified=v is not None))
             if v is not None:
                 rec.update(found=True, landmark=v)
@@ -211,6 +228,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--igs", required=True)
     ap.add_argument("--queries_file", required=True)
+    ap.add_argument("--starts", default=None, help="evaluation start poses (autonav.eval.make_starts)")
     ap.add_argument("--budget", type=float, default=150.0)
     ap.add_argument("--log", required=True)
     a = ap.parse_args()
@@ -219,11 +237,28 @@ def main():
     t0 = time.monotonic()
     while (n.memory is None or n.pose() is None) and time.monotonic() - t0 < 120:
         rclpy.spin_once(n, timeout_sec=0.2)
+    qs = [l.strip() for l in open(a.queries_file, encoding="utf-8") if l.strip()]
+    starts = json.load(open(a.starts)) if a.starts else None
     out = []
-    for q in [l.strip() for l in open(a.queries_file, encoding="utf-8") if l.strip()]:
+    for i, q in enumerate(qs):
+        st = starts[i] if starts else None
+        if starts is not None and not st.get("start"):
+            out.append(dict(query=q, cls=parse_query(q), skipped=True, reason="no valid start pose"))
+            continue
+        if st:
+            for _ in range(3):
+                n.pub_reset.publish(String(data="%f %f %f" % tuple(st["start"])))
+                n.step()
+            t_r = n.now()
+            while n.now() - t_r < 3.0:
+                n.step()
+        r0 = n.rescues
         r = n.search(q, a.budget)
+        r["rescues"] = n.rescues - r0
+        if st:
+            r["start_world"] = st["start"]
         n.get_logger().info(f"query '{q}' -> {r['cls']}: found={r['found']} {r['reason']} time {r['time_s']:.0f}s "
-                            f"path {r['path_m']:.1f} m")
+                            f"path {r['path_m']:.1f} m rescues {r['rescues']}")
         out.append(r)
         json.dump(out, open(a.log, "w"), indent=1)
     n.step(0, 0)

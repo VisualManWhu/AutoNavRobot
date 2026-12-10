@@ -7,12 +7,13 @@ OUT="$ROOT/outputs/m3/$SCENE"
 mkdir -p "$OUT"
 cd "$ROOT"
 source /opt/ros/jazzy/setup.bash
+source "$(dirname "$0")/ros_env.sh"
 scripts/m3_up.sh "$SCENE" "$OUT" --record "outputs/m3/$SCENE/sim_view.mp4" || exit 1
 .venv/bin/python -m autonav.ros.perception_node --out "$OUT" --frame world >"$OUT/perception.log" 2>&1 &
 PERC=$!
 until grep -q "detector ready" "$OUT/perception.log" 2>/dev/null; do sleep 2; done
 echo "[m3] perception ready"
-sg docker -c "docker exec -w /ws autonav-nav2 bash -c 'source /opt/ros/jazzy/setup.bash && python3 -m autonav.ros.frontier_explorer --max_time $MAXT --log outputs/m3/$SCENE/explore.json'" >"$OUT/explorer.log" 2>&1
+sg docker -c "docker exec --user $(id -u):$(id -g) -e HOME=/tmp -w /ws autonav-nav2 bash -c 'source /opt/ros/jazzy/setup.bash && python3 -m autonav.ros.frontier_explorer --max_time $MAXT --log outputs/m3/$SCENE/explore.json'" >"$OUT/explorer.log" 2>&1
 echo "[m3] exploration finished"
 sleep 3; kill -INT $PERC 2>/dev/null; wait $PERC
 # keep the sim + Nav2 running if KEEP_UP=1 (object search runs next)

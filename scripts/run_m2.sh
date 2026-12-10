@@ -7,6 +7,7 @@ IGS="${1:-0016_840873}"; SCENE="${IGS##*_}"
 OUT="$ROOT/outputs/m2/$SCENE"
 mkdir -p "$OUT"
 source /opt/ros/jazzy/setup.bash
+source "$(dirname "$0")/ros_env.sh"
 cd "$ROOT"
 NAME=autonav-m2
 cleanup() { sg docker -c "docker kill $NAME" >/dev/null 2>&1; kill $PERC_PID 2>/dev/null; }

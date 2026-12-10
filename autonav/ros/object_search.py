@@ -19,10 +19,13 @@ import time
 
 import numpy as np
 import rclpy
+from geometry_msgs.msg import Twist
 from rclpy.time import Time
 from std_msgs.msg import String
 
 from autonav.nav.nl_query import parse_query
+from autonav.nav.verify import ArrivalVerifier
+from std_msgs.msg import Int32
 from autonav.ros.frontier_explorer import FrontierExplorer
 
 
@@ -35,6 +38,11 @@ class ObjectSearch(FrontierExplorer):
         super().__init__(a)
         self.memory = None
         self.create_subscription(String, "/semantic_memory", self.on_memory, 10)
+        self.verifier = ArrivalVerifier()
+        self.create_subscription(String, "/detections", lambda m: self.verifier.on_msg(m.data), 10)
+        self.rescues = 0
+        self.create_subscription(Int32, "/rescue_count", lambda m: setattr(self, "rescues", m.data), 10)
+        self.pub_reset = self.create_publisher(String, "/reset_pose", 10)
         self.T_map_world = None
 
     def on_memory(self, m):
@@ -91,17 +99,41 @@ class ObjectSearch(FrontierExplorer):
                 break
         return best
 
-    def verified(self, cls, lm, t_arrive, wait_s=4.0):
-        """Was an object of this class (re)detected near the target after arrival?"""
+    def face(self, wx, wy, tol=0.12, max_s=8.0):
+        """Turn in place (direct velocity commands) until the robot faces the world point (wx, wy)."""
         t0 = self.now()
-        while self.now() - t0 < wait_s:
-            self.wait_spin(0.2)
-            if not self.memory:
+        while self.now() - t0 < max_s:
+            wp = self.world_pose()
+            if wp is None:
+                self.wait_spin(0.1)
                 continue
-            for l in self.memory["landmarks"]:
-                if l["label"] == cls and l["last_seen"] >= t_arrive - 0.2 and \
-                        math.hypot(l["center"][0] - lm["center"][0], l["center"][1] - lm["center"][1]) < 1.5:
-                    return l
+            err = math.atan2(wy - wp[1], wx - wp[0]) - wp[2]
+            err = math.atan2(math.sin(err), math.cos(err))
+            if abs(err) < tol:
+                break
+            m = Twist()
+            m.angular.z = math.copysign(0.6, err)
+            self.pub_cmd.publish(m)
+            self.wait_spin(0.05)
+        self.pub_cmd.publish(Twist())
+
+    def verified(self, cls, lm, t_arrive, wait_s=3.0):
+        """Strict check (autonav.nav.verify): face the landmark, then the detector must see the class in the image
+        center, 0.5-1.5 m away, unoccluded, near the landmark; look a bit left / right if not."""
+        self.face(lm["center"][0], lm["center"][1])
+        for turn in (0.0, 0.45, -0.9):
+            if turn:
+                wp = self.world_pose()
+                if wp:
+                    a = wp[2] + turn
+                    self.face(wp[0] + math.cos(a), wp[1] + math.sin(a))
+            t_check = self.now()
+            t0 = self.now()
+            while self.now() - t0 < wait_s:
+                self.wait_spin(0.2)
+                v = self.verifier.check(cls, lm, t_check)
+                if v is not None:
+                    return v
         return None
 
     def wait_spin(self, s):
@@ -160,28 +192,47 @@ class ObjectSearch(FrontierExplorer):
         rec["end_world"] = self.world_pose()
         return rec
 
-    def run_queries(self, queries, budget):
+    def run_queries(self, queries, budget, starts=None):
         t0 = time.monotonic()
-        while (self.memory is None or self.pose() is None) and time.monotonic() - t0 < 120:
+        while (self.memory is None or self.pose() is None or self.world_pose() is None) and time.monotonic() - t0 < 180:
             rclpy.spin_once(self, timeout_sec=0.2)
+        if self.memory is None or self.world_pose() is None:
+            raise RuntimeError("no /semantic_memory or no 'world' frame received - check DDS / the bridge")
         for srv in (self.nav, self.spin, self.planner):
             srv.wait_for_server(timeout_sec=60)
         out = []
-        for q in queries:
+        for i, q in enumerate(queries):
             self.blacklist = []
+            st = starts[i] if starts else None
+            if starts is not None and (st is None or st.get("start") is None):
+                out.append(dict(query=q, cls=parse_query(q), skipped=True, reason="no valid start pose"))
+                continue
+            if st:
+                x, y, yaw = st["start"]
+                for _ in range(3):
+                    self.pub_reset.publish(String(data=f"{x} {y} {yaw}"))
+                    self.wait_spin(0.3)
+                t_r = self.now()
+                while self.now() - t_r < 3.0:  # let the robot settle and the costmaps see the new place
+                    self.wait_spin(0.2)
+                self.clear_costmaps()
+            r0 = self.rescues
             r = self.search(q, budget)
+            r["rescues"] = self.rescues - r0
+            if st:
+                r["start_world"] = st["start"]
             self.get_logger().info(f"query '{q}' -> {r['cls']}: found={r['found']} {r.get('reason', '')} "
-                                   f"time {r['time_s']:.0f}s path {r['path_m']:.1f} m")
+                                   f"time {r['time_s']:.0f}s path {r['path_m']:.1f} m rescues {r['rescues']}")
             out.append(r)
             if self.a.log:
                 json.dump(out, open(self.a.log, "w"), indent=1)
         return out
 
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--queries", nargs="+", default=None)
     ap.add_argument("--queries_file", default=None, help="one query per line (UTF-8)")
+    ap.add_argument("--starts", default=None, help="evaluation start poses (autonav.eval.make_starts)")
     ap.add_argument("--budget", type=float, default=150.0, help="sim seconds per query")
     ap.add_argument("--log", default=None)
     ap.add_argument("--max_time", type=float, default=0)
@@ -190,7 +241,8 @@ def main():
     rclpy.init()
     n = ObjectSearch(a)
     qs = a.queries or [l.strip() for l in open(a.queries_file, encoding="utf-8") if l.strip()]
-    n.run_queries(qs, a.budget)
+    starts = [s if s.get("start") else None for s in json.load(open(a.starts))] if a.starts else None
+    n.run_queries(qs, a.budget, starts)
     n.destroy_node()
     rclpy.shutdown()
 

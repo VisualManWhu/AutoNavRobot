@@ -71,6 +71,7 @@ class PerceptionNode(Node):
         self.create_subscription(String, "/explore/status", self.on_status, 10)
         self.pub = self.create_publisher(MarkerArray, "/semantic_map", 10)
         self.pub_mem = self.create_publisher(String, "/semantic_memory", 10)  # JSON snapshot for other nodes
+        self.pub_det = self.create_publisher(String, "/detections", 10)  # per-keyframe detections (arrival checks)
         self.writer = None
         if a.video:
             import imageio.v2 as imageio
@@ -123,14 +124,20 @@ class PerceptionNode(Node):
         fwd = T[:3, 2]
         cam_pose = (T[0, 3], T[1, 3], T[2, 3], float(np.arctan2(fwd[1], fwd[0])))
         kept = []
+        frame_dets = []
         for d in dets:
             bp = backproject_box(depth, self.K, d["box"], T)
             if bp is None:
                 continue
-            ctr, ext, _ = bp
+            ctr, ext, _, info = bp
             lm = self.mem.add_detection(d["cls"], d["score"], ctr, ext, cam_pose, now=t)
             if lm is not None:
                 kept.append((d, lm.id))
+                w = rgb.shape[1]
+                frame_dets.append(dict(cls=d["cls"], score=round(d["score"], 3), lm=lm.id,
+                                       cx_frac=round(0.5 * (d["box"][0] + d["box"][2]) / w, 3),
+                                       center=[round(float(v), 3) for v in ctr], dist=round(info["cam_dist"], 3),
+                                       front_frac=round(info["front_frac"], 3)))
         self.mem.end_frame(T, self.K, (rgb.shape[1], rgb.shape[0]), depth, now=t)
         self.n_kf += 1
         self.n_det += len(kept)
@@ -139,6 +146,8 @@ class PerceptionNode(Node):
                                            lm=i) for d, i in kept]))
         self.publish_markers()
         self.pub_mem.publish(String(data=json.dumps(dict(frame=self.a.frame, t=t, landmarks=self.mem.snapshot()))))
+        self.pub_det.publish(String(data=json.dumps(dict(frame=self.a.frame, t=t, cam=[round(float(v), 3) for v in cam_pose],
+                                                         dets=frame_dets))))
         if self.writer is not None:
             self.writer.append_data(self.draw(rgb, kept))
         if self.n_kf % 20 == 0:

@@ -90,7 +90,8 @@ def backproject_box(depth: np.ndarray, K: np.ndarray, box, T_map_cam: np.ndarray
     """Back-project the object inside a 2D box to a 3D axis-aligned box in the map frame.
 
     Uses the depth pixels of the box's inner region, keeps the nearest depth cluster (the object, not the wall
-    behind it), and returns (center(3), extent(3), n_points) or None.
+    behind it), and returns (center(3), extent(3), n_points, info) or None; info = front_frac (share of the box
+    covered by that cluster) and cam_dist (median depth of the object, m).
     """
     h, w = depth.shape
     x0, y0, x1, y1 = box
@@ -108,9 +109,11 @@ def backproject_box(depth: np.ndarray, K: np.ndarray, box, T_map_cam: np.ndarray
         return None
     d, uu, vv = d[ok], uu[ok], vv[ok]
     # nearest cluster: within 0.6 m (or 25% of the distance) of the 20th percentile depth
+    n_valid = len(d)
     d20 = np.percentile(d, 20)
     m = d < d20 + max(0.6, 0.25 * d20)
     d, uu, vv = d[m], uu[m], vv[m]
+    front_frac = len(d) / max(1, n_valid)  # share of the box that is the object (vs. background behind it)
     if len(d) < 10:
         return None
     x = (uu - K[0, 2]) / K[0, 0] * d
@@ -121,4 +124,5 @@ def backproject_box(depth: np.ndarray, K: np.ndarray, box, T_map_cam: np.ndarray
     # the inner-box crop shrinks the extent; grow it back roughly
     ext = (hi - lo) / 0.7
     ctr = (lo + hi) / 2
-    return ctr, np.maximum(ext, 0.05), int(len(d))
+    cam_dist = float(np.median(d))
+    return ctr, np.maximum(ext, 0.05), int(len(d)), dict(front_frac=float(front_frac), cam_dist=cam_dist)

@@ -6,6 +6,7 @@ IGS="${1:-0016_840873}"; SCENE="${IGS##*_}"
 OUT="$ROOT/outputs/m3_rooms/$SCENE"
 mkdir -p "$OUT"; cd "$ROOT"
 source /opt/ros/jazzy/setup.bash
+source "$(dirname "$0")/ros_env.sh"
 NAME=autonav-sim
 sg docker -c "docker kill $NAME autonav-nav2" >/dev/null 2>&1
 while sg docker -c "docker ps -a --format '{{.Names}}'" | grep -qE "^autonav-(sim|nav2)$"; do sleep 1; done
@@ -19,7 +20,7 @@ sleep 3; kill -INT $PERC 2>/dev/null; wait $PERC
 .venv/bin/python -m autonav.ros.perception_node --out "$OUT/search_perception" --memory_init "$OUT/memory.json" >"$OUT/search_perception.log" 2>&1 &
 PERC=$!
 until grep -q "detector ready" "$OUT/search_perception.log" 2>/dev/null; do sleep 2; done
-.venv/bin/python -m autonav.ros.object_search_simple --igs "data/InteriorGS/$IGS" --queries_file config/search_queries.txt \
+.venv/bin/python -m autonav.ros.object_search_simple --igs "data/InteriorGS/$IGS" --queries_file config/search_queries.txt --starts config/search_starts_$SCENE.json \
   --log "$OUT/search.json" >"$OUT/search.log" 2>&1
 kill -INT $PERC 2>/dev/null; wait $PERC
 sg docker -c "docker kill $NAME" >/dev/null 2>&1

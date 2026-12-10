@@ -239,6 +239,12 @@ def on_cmd(msg: Twist):
 
 
 node.create_subscription(Twist, "/cmd_vel", on_cmd, qos_rel)
+from std_msgs.msg import Int32, String as StringMsg
+
+reset_req = {"pose": None}
+node.create_subscription(StringMsg, "/reset_pose",  # "x y yaw" in the scene world frame (evaluation start poses)
+                         lambda m: reset_req.__setitem__("pose", [float(v) for v in m.data.split()]), qos_rel)
+pub_rescues = node.create_publisher(Int32, "/rescue_count", qos_rel)
 
 
 def stamp(t):
@@ -285,12 +291,13 @@ q_inv = quat_inv(q_odom)
 p_inv = quat_apply(q_inv, -p0)
 world_tf = (tf(args.world_frame, "odom", 0.0, p0.tolist(), q_odom.tolist()) if args.world_frame == "map"
             else tf("odom", args.world_frame, 0.0, p_inv.tolist(), q_inv.tolist()))
-pub_tf_static.publish(TFMessage(transforms=[
+STATIC_TFS = TFMessage(transforms=[
     world_tf,
     tf("base_link", "camera_link", 0.0, CAM_POS, (1, 0, 0, 0)),
     tf("camera_link", "camera_optical_frame", 0.0, (0, 0, 0), q_opt),
     tf("base_link", "lidar_link", 0.0, LIDAR_POS, (1, 0, 0, 0)),
-]))
+])
+pub_tf_static.publish(STATIC_TFS)
 
 writer = None
 follow = None
@@ -377,6 +384,23 @@ while simulation_app.is_running():
             wedge_ref = None
             print(f"[BRIDGE] t={k * dt:.1f}s robot wedged -> rescue #{n_rescue}: moved 0.4 m to "
                   f"({float(pose[0, 0]):.2f},{float(pose[0, 1]):.2f})")
+    # evaluation: teleport to a requested start pose
+    if reset_req["pose"] is not None:
+        rx, ry, ryaw = reset_req["pose"]
+        reset_req["pose"] = None
+        with torch.inference_mode():
+            pose = robot.data.default_root_state[:, :7].clone()
+            pose[:, 0], pose[:, 1] = rx, ry
+            ty = torch.tensor([ryaw], device=env.device)
+            pose[:, 3:7] = quat_from_euler_xyz(torch.zeros_like(ty), torch.zeros_like(ty), ty)
+            robot.write_root_pose_to_sim(pose)
+            robot.write_root_velocity_to_sim(torch.zeros(1, 6, device=env.device))
+            robot.write_joint_state_to_sim(robot.data.default_joint_pos.clone(), torch.zeros_like(robot.data.default_joint_vel))
+            obs = wenv.get_observations()
+        wedge_ref = None
+        print(f"[BRIDGE] t={k * dt:.1f}s reset to start ({rx:.2f},{ry:.2f},{math.degrees(ryaw):.0f}deg)")
+    if k % 50 == 0:
+        pub_rescues.publish(Int32(data=n_rescue + n_recover))
     # fall detection -> recovery stand: put the robot back upright where it lies (heading kept), counted in the log
     g_b = robot.data.projected_gravity_b[0]
     fallen_steps = fallen_steps + 1 if float(-g_b[2]) < 0.5 else 0  # tilt > 60 deg
@@ -424,6 +448,8 @@ while simulation_app.is_running():
     ]))
     stats["odom"] += 1
 
+    if k % 100 == 0:  # re-send the static transforms every 2 s (late joiners that miss the latched copy)
+        pub_tf_static.publish(STATIC_TFS)
     # 2D scan at 10 Hz (not while the body is strongly tilted / fallen: the scans would paint the floor
     # into the costmaps as obstacles)
     if k % 5 == 0 and float(-g_b[2]) > 0.9:

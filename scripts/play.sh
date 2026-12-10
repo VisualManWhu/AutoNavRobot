@@ -13,6 +13,7 @@ NAME=autonav-play
 LOG="$ROOT/outputs/play_${SCENE}.log"
 mkdir -p "$ROOT/outputs"
 source /opt/ros/jazzy/setup.bash
+source "$(dirname "$0")/ros_env.sh"
 
 cleanup() {
   echo; echo "[play] stopping..."
