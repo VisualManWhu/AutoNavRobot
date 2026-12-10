@@ -74,7 +74,15 @@ class PointNavRunner(FrontierExplorer):
         """local costmap @2 Hz, global costmap @0.5 Hz (when it changed), /scan_l1 @2 Hz (robot frame)."""
         try:
             if self.local_cm is not None and t - self.cm_last["local"] >= 0.5:
-                self.cm_file.write(json.dumps(dict(t=round(t, 2), kind="local", **self._grid(self.local_cm))) + "\n")
+                tf = None  # map <- costmap frame (the local costmap lives in odom)
+                try:
+                    tr = self.tf.lookup_transform("map", self.local_cm.header.frame_id, Time())
+                    q = tr.transform.rotation
+                    tf = [round(tr.transform.translation.x, 4), round(tr.transform.translation.y, 4),
+                          round(math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)), 5)]
+                except Exception:  # noqa: BLE001
+                    pass
+                self.cm_file.write(json.dumps(dict(t=round(t, 2), kind="local", tf=tf, **self._grid(self.local_cm))) + "\n")
                 self.cm_last["local"] = t
             g = self.costmap
             if g is not None and t - self.cm_last["global"] >= 2.0:

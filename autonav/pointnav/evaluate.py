@@ -107,6 +107,15 @@ class CostLog:
         for k in self.rec:
             self.rec[k].sort(key=lambda r: r["t"])
         self.ts = {k: [r["t"] for r in v] for k, v in self.rec.items()}
+        self.odom_tf = None  # map <- odom = robot spawn pose (bridge), for logs recorded without the tf
+        sim_log = os.path.join(os.path.dirname(path), "sim.log")
+        if os.path.exists(sim_log):
+            import re
+            for ln in open(sim_log):
+                m = re.search(r"spawn=\(([-\d.]+),([-\d.]+),([-\d.]+)deg\)", ln)
+                if m:
+                    self.odom_tf = [float(m.group(1)), float(m.group(2)), math.radians(float(m.group(3)))]
+                    break
         self._cache = {}
 
     def __bool__(self):
@@ -148,23 +157,30 @@ def cost_colors(g):
     return rgb, a
 
 
-def overlay_grid(img, mv, rec, g, alpha_scale=1.0):
-    """blend a costmap (map frame, any origin, res = map res) onto the occupancy-pixel image img (H x W x 3)."""
+def grid_to_px_affine(mv, rec, tf=None):
+    """2x3 affine: costmap cell (col j, row i; row 0 = min y of the grid) -> occupancy pixel (col, row)."""
+    x0, y0, th = tf if tf else (0.0, 0.0, 0.0)
+    c, s_ = math.cos(th), math.sin(th)
     res = rec["res"]
-    if abs(res - mv.s) > 1e-6:
-        return
-    col0 = int(round((rec["ox"] + mv.mx[0]) / mv.s))
-    row_top = int(round((-(rec["oy"] + rec["h"] * res) - mv.mn[1]) / mv.s))
-    rgb, a = cost_colors(np.flipud(g))
+    # grid -> costmap frame: (ox + (j+0.5) res, oy + (i+0.5) res); -> map: R(th) p + (x0, y0)
+    A = np.array([[c * res, -s_ * res], [s_ * res, c * res]])
+    b = np.array([c * (rec["ox"] + 0.5 * res) - s_ * (rec["oy"] + 0.5 * res) + x0,
+                  s_ * (rec["ox"] + 0.5 * res) + c * (rec["oy"] + 0.5 * res) + y0])
+    # map -> occupancy pixel: col = (x + mx0)/s - 0.5, row = (-y - mn1)/s - 0.5
+    M = np.array([[1 / mv.s, 0], [0, -1 / mv.s]])
+    m0 = np.array([mv.mx[0] / mv.s - 0.5, -mv.mn[1] / mv.s - 0.5])
+    return np.hstack([M @ A, (M @ b + m0)[:, None]])
+
+
+def overlay_grid(img, mv, rec, g, alpha_scale=1.0, tf=None):
+    """blend a costmap (any frame given by tf = map <- costmap frame (x, y, yaw)) onto the occupancy-pixel image."""
+    rgb, a = cost_colors(g)
+    A = grid_to_px_affine(mv, rec, tf)
     H, W = img.shape[:2]
-    r0, c0 = max(0, row_top), max(0, col0)
-    r1, c1 = min(H, row_top + g.shape[0]), min(W, col0 + g.shape[1])
-    if r1 <= r0 or c1 <= c0:
-        return
-    sub = img[r0:r1, c0:c1].astype(np.float32)
-    rr, cc = slice(r0 - row_top, r1 - row_top), slice(c0 - col0, c1 - col0)
-    al = (a[rr, cc] * alpha_scale * mv.free[r0:r1, c0:c1])[..., None]  # only on free map cells: walls stay grey
-    img[r0:r1, c0:c1] = (sub * (1 - al) + rgb[rr, cc].astype(np.float32) * al).astype(np.uint8)
+    rgb_w = cv2.warpAffine(rgb, A, (W, H), flags=cv2.INTER_NEAREST, borderValue=0)
+    a_w = cv2.warpAffine(a, A, (W, H), flags=cv2.INTER_NEAREST, borderValue=0)
+    al = (a_w * alpha_scale * mv.free)[..., None]  # only on free map cells: walls stay grey
+    img[:] = (img.astype(np.float32) * (1 - al) + rgb_w.astype(np.float32) * al).astype(np.uint8)
 
 
 def overlay_experience(img, mv, rec, g):
@@ -213,8 +229,10 @@ def nav_panel(mv, run, t, costlog, size=(960, 480)):
     if ex is not None:  # nav memory experience: SAFE (driven) light green, NEAR pink, DANGER magenta
         overlay_experience(comp, mv, ex[0], ex[1])
     lc = costlog.get("local", t)
+    lc_tf = None
     if lc is not None:
-        overlay_grid(comp, mv, lc[0], lc[1], 1.0)
+        lc_tf = lc[0].get("tf") or costlog.odom_tf
+        overlay_grid(comp, mv, lc[0], lc[1], 1.0, tf=lc_tf)
     tr = [p for p in run["traj"] if p[0] <= t]
     pose = tr[-1][1:] if tr else None
     sc = costlog.get("scan_l1", t)
@@ -236,11 +254,14 @@ def nav_panel(mv, run, t, costlog, size=(960, 480)):
         return int((c + 0.5) * S), int((r + 0.5) * S) + oy
 
     _draw_vectors(out, P, run, t, tr, scan_w, 1)
-    if lc is not None:
+    if lc is not None:  # local costmap outline (rotated into the map frame)
         r = lc[0]
-        x0, y0 = r["ox"], r["oy"]
-        x1, y1 = x0 + r["w"] * r["res"], y0 + r["h"] * r["res"]
-        cv2.rectangle(out, P(x0, y1), P(x1, y0), (120, 120, 120), 1)
+        x0, y0, th = lc_tf or (0.0, 0.0, 0.0)
+        cs = [(r["ox"], r["oy"]), (r["ox"] + r["w"] * r["res"], r["oy"]), (r["ox"] + r["w"] * r["res"], r["oy"] + r["h"] * r["res"]),
+              (r["ox"], r["oy"] + r["h"] * r["res"])]
+        pts = np.array([P(x0 + math.cos(th) * a - math.sin(th) * b, y0 + math.sin(th) * a + math.cos(th) * b) for a, b in cs],
+                       np.int32)
+        cv2.polylines(out, [pts], True, (120, 120, 120), 1)
     # --- right: zoomed local view (3.2 m x 3.2 m around the robot, north up)
     IW = 340
     ix0, iy0 = W - IW - 10, 70
