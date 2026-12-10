@@ -19,6 +19,7 @@ import os
 import shutil
 from collections import deque
 
+import cv2
 import numpy as np
 from PIL import Image
 from scipy.ndimage import distance_transform_edt, label
@@ -49,6 +50,7 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--map_out", required=True, help="directory for map.pgm/map.yaml")
     ap.add_argument("--episodes_out", required=True)
+    ap.add_argument("--depth_mesh", default="", help="data/scenes_usda/<id>_depthmesh.usda: restrict to floored cells")
     a = ap.parse_args()
     meta = json.load(open(f"{a.igs}/occupancy.json"))
     occ = np.array(Image.open(f"{a.igs}/occupancy.png"))
@@ -63,6 +65,21 @@ def main():
                 f"occupied_thresh: 0.65\nfree_thresh: 0.25\n")
     # ---- episodes
     free = occ == 255
+    # only where the collision mesh has a floor (else the robot falls through), with a ~0.3 m floor margin for the body
+    fm_path = f"{a.map_out}/floor_mask.npy"
+    if a.depth_mesh:
+        from autonav.pointnav.floor_mask import floor_mask
+        fm = floor_mask(a.depth_mesh, meta, occ.shape)
+        fm = cv2.morphologyEx(fm.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8)) > 0
+        np.save(fm_path, fm)
+        k = int(round(0.3 / s))
+        fm_safe = cv2.erode(fm.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * k + 1, 2 * k + 1))) > 0
+        print(a.igs, f"free cells with floor: {(free & fm).sum() / free.sum():.2f}")
+        free = free & fm_safe
+        # GT map: floorless "free" cells are holes, not floor -> mark them occupied for the planner too
+        occ_map = occ.copy()
+        occ_map[(occ == 255) & ~fm] = 0
+        Image.fromarray(occ_map.astype(np.uint8)).save(f"{a.map_out}/map.pgm")
     clear = distance_transform_edt(free) * s
     lab, _ = label(free)
     main_c = lab == np.argmax(np.bincount(lab.ravel())[1:]) + 1
