@@ -7,6 +7,8 @@ time-synchronised clips  [follow cam | head RGB | top-down map]  for one success
 from __future__ import annotations
 
 import argparse
+import base64
+import zlib
 import json
 import math
 import os
@@ -25,12 +27,16 @@ class MapView:
     def __init__(self, igs):
         self.meta = json.load(open(f"{igs}/occupancy.json"))
         occ = np.array(Image.open(f"{igs}/occupancy.png"))
+        nav_map = f"data/pointnav/{igs.rstrip('/').split('_')[-1]}/map.pgm"  # the (corrected) GT map Nav2 uses
+        if os.path.exists(nav_map):
+            occ = np.array(Image.open(nav_map))
         self.s, self.mn, self.mx = self.meta["scale"], self.meta["min"], self.meta["max"]
         self.H, self.W = occ.shape
         img = np.full((self.H, self.W, 3), 200, np.uint8)
         img[occ == 255] = (255, 255, 255)
         img[occ == 0] = (60, 60, 60)
         self.base = img
+        self.free = occ == 255
 
     def px(self, x, y):  # world -> occupancy pixel (col, row)
         c = (x + self.mx[0]) / self.s - 0.5
@@ -85,7 +91,226 @@ def plot_episode(mv, run, path):
     return img
 
 
-def map_panel(mv, run, t, size=(640, 480)):
+class CostLog:
+    """costmaps.jsonl recorded by the runner: local / global costmap (OccupancyGrid 0-100, -1) and /scan_l1."""
+
+    def __init__(self, path):
+        import bisect  # noqa: F401
+        self.rec = {"local": [], "global": [], "scan_l1": []}
+        if os.path.exists(path):
+            for ln in open(path):
+                try:
+                    r = json.loads(ln)
+                except Exception:  # noqa: BLE001
+                    continue
+                self.rec.setdefault(r["kind"], []).append(r)
+        for k in self.rec:
+            self.rec[k].sort(key=lambda r: r["t"])
+        self.ts = {k: [r["t"] for r in v] for k, v in self.rec.items()}
+        self._cache = {}
+
+    def __bool__(self):
+        return bool(self.rec["local"] or self.rec["global"])
+
+    def get(self, kind, t, max_age=5.0):
+        import bisect
+        i = bisect.bisect_right(self.ts.get(kind, []), t) - 1
+        if i < 0:
+            return None
+        r = self.rec[kind][i]
+        if kind == "local" and t - r["t"] > max_age:
+            return None
+        if kind == "scan_l1":
+            return r if t - r["t"] <= max_age else None
+        key = (kind, i)
+        if key not in self._cache:
+            if len(self._cache) > 64:
+                self._cache.clear()
+            g = np.frombuffer(zlib.decompress(base64.b64decode(r["data"])), np.int8).reshape(r["h"], r["w"])
+            self._cache[key] = (r, g)
+        return self._cache[key]
+
+
+def cost_colors(g):
+    """OccupancyGrid costs -> BGR + alpha: inflation gradient (yellow -> orange), inscribed 99 (orange-red),
+    lethal 100 (red), unknown/free transparent."""
+    v = g.astype(np.int16)
+    rgb = np.zeros(g.shape + (3,), np.uint8)
+    a = np.zeros(g.shape, np.float32)
+    inf = (v > 0) & (v < 99)
+    f = (v[inf] / 98.0).astype(np.float32)
+    rgb[inf] = np.stack([(40 * (1 - f)), (230 - 130 * f), (255 * np.ones_like(f))], 1).astype(np.uint8)
+    a[inf] = 0.2 + 0.4 * f
+    rgb[v == 99] = (0, 80, 255)
+    a[v == 99] = 0.75
+    rgb[v == 100] = (0, 0, 200)
+    a[v == 100] = 0.85
+    return rgb, a
+
+
+def overlay_grid(img, mv, rec, g, alpha_scale=1.0):
+    """blend a costmap (map frame, any origin, res = map res) onto the occupancy-pixel image img (H x W x 3)."""
+    res = rec["res"]
+    if abs(res - mv.s) > 1e-6:
+        return
+    col0 = int(round((rec["ox"] + mv.mx[0]) / mv.s))
+    row_top = int(round((-(rec["oy"] + rec["h"] * res) - mv.mn[1]) / mv.s))
+    rgb, a = cost_colors(np.flipud(g))
+    H, W = img.shape[:2]
+    r0, c0 = max(0, row_top), max(0, col0)
+    r1, c1 = min(H, row_top + g.shape[0]), min(W, col0 + g.shape[1])
+    if r1 <= r0 or c1 <= c0:
+        return
+    sub = img[r0:r1, c0:c1].astype(np.float32)
+    rr, cc = slice(r0 - row_top, r1 - row_top), slice(c0 - col0, c1 - col0)
+    al = (a[rr, cc] * alpha_scale * mv.free[r0:r1, c0:c1])[..., None]  # only on free map cells: walls stay grey
+    img[r0:r1, c0:c1] = (sub * (1 - al) + rgb[rr, cc].astype(np.float32) * al).astype(np.uint8)
+
+
+FOOT = (0.34, 0.19)
+
+
+def footprint_pts(x, y, yaw):
+    c, s = math.cos(yaw), math.sin(yaw)
+    return [(x + c * lx - s * ly, y + s * lx + c * ly) for lx, ly in
+            ((FOOT[0], FOOT[1]), (FOOT[0], -FOOT[1]), (-FOOT[0], -FOOT[1]), (-FOOT[0], FOOT[1]))]
+
+
+def map_panel(mv, run, t, size=(640, 480), costlog=None):
+    if costlog:
+        return nav_panel(mv, run, t, costlog)
+    return _map_panel(mv, run, t, size)
+
+
+def nav_panel(mv, run, t, costlog, size=(960, 480)):
+    """[global map + global costmap + local costmap window + plan + trajectory + scan | zoomed local view]"""
+    W, H = size
+    out = np.full((H, W, 3), 255, np.uint8)
+    # composite at occupancy-pixel resolution
+    comp = mv.base.copy()
+    gl = costlog.get("global", t)
+    if gl is not None:
+        overlay_grid(comp, mv, gl[0], gl[1], 0.8)
+    lc = costlog.get("local", t)
+    if lc is not None:
+        overlay_grid(comp, mv, lc[0], lc[1], 1.0)
+    tr = [p for p in run["traj"] if p[0] <= t]
+    pose = tr[-1][1:] if tr else None
+    sc = costlog.get("scan_l1", t)
+    scan_w = []
+    if sc is not None and pose is not None:
+        # scan is in base_footprint at (about) the pose of its time stamp
+        tp = [p for p in run["traj"] if p[0] <= sc["t"]]
+        px_, py_, pyaw = (tp[-1][1:] if tp else pose)
+        for a, r in zip(sc["a"], sc["r"]):
+            scan_w.append((px_ + r * math.cos(pyaw + a), py_ + r * math.sin(pyaw + a)))
+    # --- left: whole map
+    LW, oy = 600, 70
+    S = min(LW / mv.W, (H - oy) / mv.H)
+    big = cv2.resize(comp, (int(mv.W * S), int(mv.H * S)), interpolation=cv2.INTER_NEAREST)
+    out[oy:oy + big.shape[0], :big.shape[1]] = big
+
+    def P(x, y):
+        c, r = mv.px(x, y)
+        return int((c + 0.5) * S), int((r + 0.5) * S) + oy
+
+    _draw_vectors(out, P, run, t, tr, scan_w, 1)
+    if lc is not None:
+        r = lc[0]
+        x0, y0 = r["ox"], r["oy"]
+        x1, y1 = x0 + r["w"] * r["res"], y0 + r["h"] * r["res"]
+        cv2.rectangle(out, P(x0, y1), P(x1, y0), (120, 120, 120), 1)
+    # --- right: zoomed local view (3.2 m x 3.2 m around the robot, north up)
+    IW = 340
+    ix0, iy0 = W - IW - 10, 70
+    if pose is not None:
+        half = 1.6
+        Z = IW / (2 * half / mv.s)
+        cx, cy = mv.px(pose[0], pose[1])
+        c0, r0 = int(cx - half / mv.s), int(cy - half / mv.s)
+        n = int(2 * half / mv.s)
+        crop = np.full((n, n, 3), 200, np.uint8)
+        a0, b0 = max(0, r0), max(0, c0)
+        a1, b1 = min(mv.H, r0 + n), min(mv.W, c0 + n)
+        if a1 > a0 and b1 > b0:
+            crop[a0 - r0:a1 - r0, b0 - c0:b1 - c0] = comp[a0:a1, b0:b1]
+        zoom = cv2.resize(crop, (IW, IW), interpolation=cv2.INTER_NEAREST)
+        out[iy0:iy0 + IW, ix0:ix0 + IW] = zoom
+
+        def Q(x, y):
+            c, r = mv.px(x, y)
+            return int((c + 0.5 - c0) * Z) + ix0, int((r + 0.5 - r0) * Z) + iy0
+
+        sub = out[iy0:iy0 + IW, ix0:ix0 + IW]  # draw clipped to the inset
+        tmp = out.copy()
+        _draw_vectors(tmp, Q, run, t, tr, scan_w, 3)
+        out[iy0:iy0 + IW, ix0:ix0 + IW] = tmp[iy0:iy0 + IW, ix0:ix0 + IW]
+        del sub
+        cv2.rectangle(out, (ix0, iy0), (ix0 + IW - 1, iy0 + IW - 1), (80, 80, 80), 1)
+        cv2.putText(out, "local view 3.2 x 3.2 m", (ix0, iy0 - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (60, 60, 60), 1,
+                    cv2.LINE_AA)
+    # legend
+    ly = iy0 + IW + 18
+    for i, (col, txt) in enumerate((((0, 0, 200), "live obstacle"), ((0, 80, 255), "inscribed"), ((40, 180, 255), "inflation"),
+                                    ((255, 140, 0), "global plan"), ((40, 160, 40), "trajectory"),
+                                    ((0, 0, 255), "L1 scan"), ((200, 0, 200), "passage"))):
+        x = ix0 + (i % 4) * 88
+        y = ly + (i // 4) * 18
+        cv2.rectangle(out, (x, y - 9), (x + 10, y + 1), col, -1)
+        cv2.putText(out, txt, (x + 14, y), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (40, 40, 40), 1, cv2.LINE_AA)
+    _header(out, run, t, tr)
+    return out
+
+
+def _draw_vectors(img, P, run, t, tr, scan_w, k):
+    plans = [p for p in run["plans"] if p["t"] <= t]
+    if plans:
+        pl = [P(*q) for q in plans[-1]["pts"]]
+        for a, b in zip(pl, pl[1:]):
+            cv2.line(img, a, b, (255, 140, 0), 1 + k // 2)
+    for a, b in zip(tr, tr[1:]):
+        cv2.line(img, P(a[1], a[2]), P(b[1], b[2]), (40, 160, 40), 1 + k // 2)
+    for x, y in scan_w:
+        cv2.circle(img, P(x, y), max(1, k - 1), (0, 0, 255), -1)
+    dv = [e for e in run.get("doors", []) if e["t"] <= t]
+    if dv:
+        d = dv[-1]["door"]
+        j0, j1 = P(*d["jambs"][0]), P(*d["jambs"][1])
+        cv2.line(img, j0, j1, (200, 0, 200), 1 + k)
+        c, n, L = np.array(d["center"]), np.array(d["n"]), max(d.get("length", 0.0), 0.1)
+        cv2.arrowedLine(img, P(*(c - n * (L / 2 + 0.6))), P(*(c + n * (L / 2 + 0.45))), (150, 0, 120), 1,
+                        tipLength=0.15)
+    cv2.circle(img, P(*run["start"][:2]), 2 + k, (200, 120, 0), -1)
+    cv2.drawMarker(img, P(*run["goal"]), (0, 0, 230), cv2.MARKER_STAR, 8 + 4 * k, 2)
+    if tr:
+        x, y, yaw = tr[-1][1:]
+        fp = np.array([P(*q) for q in footprint_pts(x, y, yaw)], np.int32)
+        cv2.polylines(img, [fp], True, (0, 0, 0), 1 + k // 2)
+        cv2.arrowedLine(img, P(x, y), P(x + 0.45 * math.cos(yaw), y + 0.45 * math.sin(yaw)), (0, 0, 0), 1 + k // 2,
+                        tipLength=0.3)
+
+
+def _header(img, run, t, tr):
+    state = "navigating"
+    for s in run["states"]:
+        if s["t"] <= t:
+            state = s["s"]
+    if t >= run["t_end"]:
+        state = run["result"]
+    dist = math.hypot(tr[-1][1] - run["goal"][0], tr[-1][2] - run["goal"][1]) if tr else float("nan")
+    cv2.putText(img, f"episode {run['id']}  ({run['bin']} m, L={run['shortest_m']} m)", (8, 22),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 0), 1, cv2.LINE_AA)
+    cv2.putText(img, f"t={t - run['t_start']:5.1f}s  to goal {dist:4.2f} m  state: {state}", (8, 46),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 180) if state in ("recovering", "timeout", "stuck") else (0, 0, 0),
+                1, cv2.LINE_AA)
+    dv = [e for e in run.get("doors", []) if e["t"] <= t]
+    if dv:
+        d = dv[-1]
+        cv2.putText(img, f"passage {d['phase']}  clear width {d['door']['width']:.2f} m", (8, 64),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, (150, 0, 120), 1, cv2.LINE_AA)
+
+
+def _map_panel(mv, run, t, size=(640, 480)):
     W, H = size
     S = min(W / mv.W, (H - 70) / mv.H)
     img = np.full((H, W, 3), 255, np.uint8)
@@ -167,7 +392,7 @@ def draw_jambs_rgb(rgb, run, t, cam=(0.32, 0.0, 0.34), f=320.0):
             cv2.line(rgb, (u, max(v1, 0)), (u, min(v0, 479)), (200, 0, 200), 3)
 
 
-def make_clip(video, mv, run, out_path, speed=2):
+def make_clip(video, mv, run, out_path, speed=2, costlog=None):
     cap = cv2.VideoCapture(video)
     n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     if n <= 0:
@@ -185,7 +410,7 @@ def make_clip(video, mv, run, out_path, speed=2):
         t = (i + 1) * CAM_DT
         rgb, follow = f[:, :640].copy(), f[:, 1280:1920]
         draw_jambs_rgb(rgb, run, t)
-        panel = map_panel(mv, run, t)
+        panel = map_panel(mv, run, t, costlog=costlog)
         frame = np.concatenate([follow, rgb, panel], axis=1)
         if wr is None:
             wr = _writer(out_path)
@@ -195,7 +420,7 @@ def make_clip(video, mv, run, out_path, speed=2):
     return wr is not None
 
 
-def make_full_video(video, mv, runs, out_path, speed=2):
+def make_full_video(video, mv, runs, out_path, speed=2, costlog=None):
     """whole benchmark run: every frame [follow cam | head RGB | nav map of the episode active at that time]."""
     cap = cv2.VideoCapture(video)
     if int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) <= 0:
@@ -216,7 +441,7 @@ def make_full_video(video, mv, runs, out_path, speed=2):
             continue
         rgb = f[:, :640].copy()
         draw_jambs_rgb(rgb, runs[k], t)
-        frame = np.concatenate([f[:, 1280:1920], rgb, map_panel(mv, runs[k], t)], axis=1)
+        frame = np.concatenate([f[:, 1280:1920], rgb, map_panel(mv, runs[k], t, costlog=costlog)], axis=1)
         if wr is None:
             wr = _writer(out_path)
         wr.append_data(frame[:, :, ::-1])
@@ -292,14 +517,15 @@ def main():
     cv2.imwrite(f"docs/pointnav/{a.scene}_trajectories.png", cv2.resize(sheet, None, fx=sc, fy=sc))
     # clips: the longest success and the most typical failure (stuck preferred)
     video = f"{out}/sim_view.mp4"
+    costlog = CostLog(f"{out}/costmaps.jsonl")
     succ = sorted([r for r in rows if r["result"] == "success"], key=lambda r: -r["shortest_m"])[:a.clips]
     fail = sorted([r for r in rows if r["result"] != "success"], key=lambda r: ("stuck" not in r["reason"], -r["shortest_m"]))[:a.clips]
     for tag, R in (("success", succ), ("failure", fail)):
         for r in R:
             path = f"{out}/clips/{tag}_ep{r['id']:02d}.mp4"
-            if make_clip(video, mv, r, path):
+            if make_clip(video, mv, r, path, costlog=costlog):
                 print("clip:", path)
-    if make_full_video(video, mv, rows, f"{out}/clips/all_episodes_2x.mp4"):
+    if make_full_video(video, mv, rows, f"{out}/clips/all_episodes_2x.mp4", costlog=costlog):
         print("full video:", f"{out}/clips/all_episodes_2x.mp4")
 
 
