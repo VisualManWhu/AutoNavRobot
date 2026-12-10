@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Score object-search runs against InteriorGS ground truth.
 
-Success (GT): the robot ends within 1.0 m of the footprint of a GT instance of the queried class, and that instance's
+Success (GT): the robot (base center) ends within 1.0 m (also reported: 1.5 m) of the footprint of a GT instance of the queried class, and that instance's
 center is in the front camera's horizontal FOV (+-45 deg) - i.e. the object is in view from where the robot stopped.
 SPL = S * l / max(p, l), l = geodesic shortest path (on the GT occupancy map, 0.15 m inflation) from the query's start
 pose to any free cell within 1.0 m of such an instance; p = path actually travelled.
@@ -68,13 +68,14 @@ def main():
         cls = r["cls"]
         G = [g for g in gt if g["cls"] == cls]
         end, start = r.get("end_world"), r.get("start_world")
-        succ = False
+        succ = succ15 = False
         if end and G:
             for g in G:
-                if box_dist(end[0], end[1], g) <= 1.0:
-                    bearing = math.atan2(g["center"][1] - end[1], g["center"][0] - end[0]) - end[2]
-                    if abs(math.atan2(math.sin(bearing), math.cos(bearing))) <= math.radians(45):
-                        succ = True
+                bearing = math.atan2(g["center"][1] - end[1], g["center"][0] - end[0]) - end[2]
+                in_view = abs(math.atan2(math.sin(bearing), math.cos(bearing))) <= math.radians(45)
+                bd = box_dist(end[0], end[1], g)
+                succ |= in_view and bd <= 1.0
+                succ15 |= in_view and bd <= 1.5
         l = None
         if start and G:
             mask = np.zeros((grid.H, grid.W), bool)
@@ -87,6 +88,7 @@ def main():
         p = r.get("path_m", 0.0)
         spl = (l / max(p, l)) if (succ and l is not None and max(p, l) > 0) else (1.0 if succ and l == 0 else 0.0)
         rows.append(dict(query=r["query"], cls=cls, n_gt=len(G), self_reported=r.get("found", False), success=succ,
+                         success_1_5m=succ15,
                          rescues=r.get("rescues", 0),
                          spl=spl, shortest_m=l, path_m=p, time_s=r.get("time_s"), reason=r.get("reason", "")))
     print(f"{'query':>22} {'class':>14} {'gt':>3} {'self':>5} {'GT ok':>5} {'SPL':>5} {'short':>6} {'path':>6} {'time':>6} {'resc':>4}")
@@ -96,6 +98,7 @@ def main():
               f"{x['path_m']:6.1f} {x['time_s'] or 0:6.0f} {x['rescues'] or 0:4d}")
     n = len(rows)
     summ = dict(n=n, success_rate=sum(x["success"] for x in rows) / n if n else 0,
+                success_rate_1_5m=sum(x["success_1_5m"] for x in rows) / n if n else 0,
                 self_reported_rate=sum(x["self_reported"] for x in rows) / n if n else 0,
                 spl=float(np.mean([x["spl"] for x in rows])) if n else 0,
                 mean_time_s=float(np.mean([x["time_s"] or 0 for x in rows])) if n else 0,

@@ -50,7 +50,15 @@ class ObjectSearch(FrontierExplorer):
 
     def world_to_map(self, x, y):
         if self.T_map_world is None:
-            t = self.tf.lookup_transform("map", "world", Time())
+            t = None
+            for _ in range(200):  # static frames can arrive late; wait up to ~10 s
+                try:
+                    t = self.tf.lookup_transform("map", "world", Time())
+                    break
+                except Exception:  # noqa: BLE001
+                    self.wait_spin(0.05)
+            if t is None:
+                raise RuntimeError("no map -> world transform")
             yaw = quat_to_yaw(t.transform.rotation)
             self.T_map_world = (t.transform.translation.x, t.transform.translation.y, yaw)
         tx, ty, yaw = self.T_map_world
