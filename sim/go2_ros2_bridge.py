@@ -5,7 +5,7 @@ Subscribes
 Publishes
   /clock                        rosgraph_msgs/Clock   (sim time; use use_sim_time:=true on the host side)
   /odom                         nav_msgs/Odometry     (ground truth, odom frame = robot start pose)
-  /tf                           odom -> base_link
+  /tf                           odom -> base_footprint (planar) -> base_link
   /tf_static                    base_link -> camera_link -> camera_optical_frame, base_link -> lidar_link
   /camera/color/image_raw       sensor_msgs/Image rgb8   (RTX camera, renders the 3DGS scene)
   /camera/depth/image_raw       sensor_msgs/Image 16UC1  (millimeters like a RealSense, 0 = invalid; ray cast on the
@@ -13,6 +13,8 @@ Publishes
   /camera/camera_info, /camera/depth/camera_info
   /scan                         sensor_msgs/LaserScan (360 deg single-plane ray cast, "L1-like" mount on the head)
   /lidar/points                 sensor_msgs/PointCloud2 (3D ray cast approximating the Unitree L1, frame lidar_link)
+  /scan_l1                      sensor_msgs/LaserScan: L1 points 6-50 cm above the floor flattened to 360 deg
+                                (frame base_footprint) - low and overhanging obstacles for Nav2
   /tf_static also has map -> odom (map = scene world frame, so InteriorGS annotations map with world_xy = -xy)
 
 Sensor placement (guesses for the Go2 EDU, adjust later):
@@ -44,6 +46,9 @@ parser.add_argument("--record", default=None, help="mp4 path (relative to repo) 
 parser.add_argument("--cam_every", type=int, default=3, help="render/publish cameras every N policy steps (50 Hz / N)")
 parser.add_argument("--no_recover", dest="recover", action="store_false",
                     help="disable the automatic recovery stand (reset upright in place after a fall, like Go2's recovery)")
+parser.add_argument("--world_frame", default="map",
+                    help="name of the scene world frame published as <world_frame> -> odom. Use 'world' when a SLAM node "
+                         "owns 'map' (M3); default 'map' for teleop/rviz without SLAM")
 parser.add_argument("--gui", action="store_true", help="open the Isaac Sim window (needs DISPLAY in the container)")
 parser.add_argument("--cmd_timeout", type=float, default=0.5,
                     help="stop if no /cmd_vel for this many seconds (<=0: keep the last command, like keyboard teleop)")
@@ -219,6 +224,7 @@ pub_info = node.create_publisher(CameraInfo, "/camera/camera_info", qos_sensor)
 pub_dinfo = node.create_publisher(CameraInfo, "/camera/depth/camera_info", qos_sensor)
 pub_scan = node.create_publisher(LaserScan, "/scan", qos_sensor)
 pub_points = node.create_publisher(PointCloud2, "/lidar/points", qos_sensor)
+pub_scan_l1 = node.create_publisher(LaserScan, "/scan_l1", qos_sensor)
 PC_FIELDS = [PointField(name=n, offset=4 * i, datatype=PointField.FLOAT32, count=1) for i, n in enumerate("xyz")]
 last_cmd = {"v": (0.0, 0.0, 0.0), "t": -1e9}
 
@@ -267,10 +273,11 @@ q_opt = (0.5, -0.5, 0.5, -0.5)  # camera_link -> camera_optical_frame
 # odom frame = start pose of the robot (yaw only); map frame = scene world frame
 obs = wenv.get_observations()
 p0 = robot.data.root_pos_w[0].clone()
+p0[2] = 0.0  # odom origin on the floor (z = 0), so odom/map heights are heights above the floor (costmaps need it)
 yaw0 = float(robot.data.heading_w[0])
 q_odom = quat_from_euler_xyz(torch.tensor(0.0), torch.tensor(0.0), torch.tensor(yaw0)).to(env.device)
 pub_tf_static.publish(TFMessage(transforms=[
-    tf("map", "odom", 0.0, p0.tolist(), q_odom.tolist()),
+    tf(args.world_frame, "odom", 0.0, p0.tolist(), q_odom.tolist()),
     tf("base_link", "camera_link", 0.0, CAM_POS, (1, 0, 0, 0)),
     tf("camera_link", "camera_optical_frame", 0.0, (0, 0, 0), q_opt),
     tf("base_link", "lidar_link", 0.0, LIDAR_POS, (1, 0, 0, 0)),
@@ -363,13 +370,37 @@ while simulation_app.is_running():
     od.twist.twist.linear.x, od.twist.twist.linear.y, od.twist.twist.linear.z = lv
     od.twist.twist.angular.x, od.twist.twist.angular.y, od.twist.twist.angular.z = av
     pub_odom.publish(od)
-    pub_tf.publish(TFMessage(transforms=[tf("odom", "base_link", t, p_o.tolist(), q_o.tolist())]))
+    # odom -> base_footprint (planar: x, y, yaw on the floor) -> base_link (height, roll, pitch); 2D SLAM and
+    # Nav2 use base_footprint so that their map frame stays at floor height
+    yaw_o = torch.atan2(2 * (q_o[0] * q_o[3] + q_o[1] * q_o[2]), 1 - 2 * (q_o[2] ** 2 + q_o[3] ** 2))
+    q_fp = torch.stack([torch.cos(yaw_o / 2), torch.zeros_like(yaw_o), torch.zeros_like(yaw_o), torch.sin(yaw_o / 2)])
+    q_bl = quat_mul(quat_inv(q_fp), q_o)
+    pub_tf.publish(TFMessage(transforms=[
+        tf("odom", "base_footprint", t, (float(p_o[0]), float(p_o[1]), 0.0), q_fp.tolist()),
+        tf("base_footprint", "base_link", t, (0.0, 0.0, float(p_o[2])), q_bl.tolist()),
+    ]))
     stats["odom"] += 1
 
-    # 2D scan at 10 Hz
-    if k % 5 == 0:
+    # 2D scan at 10 Hz (not while the body is strongly tilted / fallen: the scans would paint the floor
+    # into the costmaps as obstacles)
+    if k % 5 == 0 and float(-g_b[2]) > 0.9:
+        # NB: RayCaster.data.pos_w is the *body* origin; the mount offset is only applied to the ray starts,
+        # so the sensor origin is body origin + offset rotated by the alignment (yaw here, full body below)
+        lid_off = torch.tensor(LIDAR_POS, device=env.device)
+        hq = robot.data.heading_w[0]
+        q_yaw = torch.stack([torch.cos(hq / 2), torch.zeros_like(hq), torch.zeros_like(hq), torch.sin(hq / 2)])
+        origin2d = lidar.data.pos_w[0] + quat_apply(q_yaw, lid_off)
         hits = lidar.data.ray_hits_w[0]
-        d = torch.linalg.norm(hits - lidar.data.pos_w[0], dim=-1).cpu().numpy()
+        # NB: the ray directions of this RayCaster did not follow the body yaw (a spin in place produced a spiral in
+        # the map), so the scan is binned from the hit points themselves: bearing relative to the current heading
+        rel_h = (hits - origin2d).cpu().numpy()
+        fin = np.isfinite(rel_h).all(axis=1)
+        rng_h = np.hypot(rel_h[fin, 0], rel_h[fin, 1])
+        brg = np.arctan2(rel_h[fin, 1], rel_h[fin, 0]) - float(hq)
+        n_scan = int(round(360.0 / LIDAR_RES_DEG))
+        bidx = np.round((np.arctan2(np.sin(brg), np.cos(brg)) + np.pi) / np.radians(LIDAR_RES_DEG)).astype(int) % n_scan
+        d = np.full(n_scan, np.inf, np.float32)
+        np.minimum.at(d, bidx, rng_h.astype(np.float32))
         d = np.where(np.isfinite(d) & (d >= LIDAR_RANGE[0]) & (d <= LIDAR_RANGE[1]), d, np.inf)
         sc = LaserScan()
         sc.header.stamp = stamp(t)
@@ -384,7 +415,8 @@ while simulation_app.is_running():
         stats["scan"] += 1
         # 3D lidar (rays tilt with the body, points in lidar_link)
         h3 = lidar3d.data.ray_hits_w[0]
-        rel = h3 - lidar3d.data.pos_w[0]
+        origin3d = lidar3d.data.pos_w[0] + quat_apply(robot.data.root_quat_w[0], lid_off)
+        rel = h3 - origin3d
         ok = torch.isfinite(rel).all(dim=-1)
         pts = quat_apply_inverse(robot.data.root_quat_w[0].repeat(int(ok.sum()), 1), rel[ok])
         rng_ = torch.linalg.norm(pts, dim=-1)
@@ -396,6 +428,26 @@ while simulation_app.is_running():
         pc.fields, pc.is_bigendian, pc.point_step, pc.row_step, pc.is_dense = PC_FIELDS, False, 12, 12 * len(pts), True
         pc.data = pts.tobytes()
         pub_points.publish(pc)
+        # /scan_l1: the L1 points 6-50 cm above the floor (stool legs, table tops, bed edges ...) flattened into
+        # a 360 deg LaserScan around base_footprint (what Nav2's costmaps use for low/overhanging obstacles)
+        hw = h3[ok]
+        band = (hw[:, 2] > 0.06) & (hw[:, 2] < 0.50)
+        rel2 = (hw[band, :2] - robot.data.root_pos_w[0, :2]).cpu().numpy()
+        ang = np.arctan2(rel2[:, 1], rel2[:, 0]) - float(hq)
+        ang = np.arctan2(np.sin(ang), np.cos(ang))
+        rr = np.hypot(rel2[:, 0], rel2[:, 1])
+        n_bins = 180
+        idx = ((ang + np.pi) / (2 * np.pi) * n_bins).astype(int) % n_bins
+        ranges = np.full(n_bins, np.inf, np.float32)
+        np.minimum.at(ranges, idx, rr.astype(np.float32))
+        sl = LaserScan()
+        sl.header.stamp = stamp(t)
+        sl.header.frame_id = "base_footprint"
+        sl.angle_min, sl.angle_increment = float(-np.pi), float(2 * np.pi / n_bins)
+        sl.angle_max = float(-np.pi + (n_bins - 1) * sl.angle_increment)
+        sl.scan_time, sl.range_min, sl.range_max = 0.1, 0.05, 30.0
+        sl.ranges = ranges.tolist()
+        pub_scan_l1.publish(sl)
 
     # cameras right after a render
     if k % args.cam_every == 0:
