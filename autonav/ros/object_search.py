@@ -59,9 +59,12 @@ class ObjectSearch(FrontierExplorer):
     def candidates(self, cls):
         if not self.memory:
             return []
-        lms = [l for l in self.memory["landmarks"] if l["label"] == cls and l["state"] == "CONFIRMED"]
+        # CONFIRMED first; TENTATIVE too (negative evidence demotes landmarks that were "expected but not seen"
+        # from far away / odd angles while the robot moves around - they are still the best guesses we have)
+        lms = [l for l in self.memory["landmarks"] if l["label"] == cls]
         wp = self.world_pose()
-        lms.sort(key=lambda l: math.hypot(l["center"][0] - wp[0], l["center"][1] - wp[1]) if wp else 0)
+        lms.sort(key=lambda l: (l["state"] != "CONFIRMED",
+                                math.hypot(l["center"][0] - wp[0], l["center"][1] - wp[1]) if wp else 0))
         return lms
 
     def viewpoint(self, lm):

@@ -175,12 +175,12 @@ class SimpleSearch(Node):
         tried = set()
         while rec["cls"] and self.now() - t_start < budget:
             cands = [l for l in (self.memory or {}).get("landmarks", [])
-                     if l["label"] == rec["cls"] and l["state"] == "CONFIRMED" and l["id"] not in tried]
+                     if l["label"] == rec["cls"] and l["id"] not in tried]
             if not cands:
                 rec["reason"] = "nothing (left) in memory"
                 break
             p = self.pose()
-            cands.sort(key=lambda l: math.hypot(l["center"][0] - p[0], l["center"][1] - p[1]))
+            cands.sort(key=lambda l: (l["state"] != "CONFIRMED", math.hypot(l["center"][0] - p[0], l["center"][1] - p[1])))
             lm = cands[0]
             tried.add(lm["id"])
             vp = self.viewpoint(lm, p)
