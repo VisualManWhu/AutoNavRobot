@@ -276,8 +276,13 @@ p0 = robot.data.root_pos_w[0].clone()
 p0[2] = 0.0  # odom origin on the floor (z = 0), so odom/map heights are heights above the floor (costmaps need it)
 yaw0 = float(robot.data.heading_w[0])
 q_odom = quat_from_euler_xyz(torch.tensor(0.0), torch.tensor(0.0), torch.tensor(yaw0)).to(env.device)
+# a frame can only have one parent: with SLAM owning map -> odom, the scene world frame hangs below odom instead
+q_inv = quat_inv(q_odom)
+p_inv = quat_apply(q_inv, -p0)
+world_tf = (tf(args.world_frame, "odom", 0.0, p0.tolist(), q_odom.tolist()) if args.world_frame == "map"
+            else tf("odom", args.world_frame, 0.0, p_inv.tolist(), q_inv.tolist()))
 pub_tf_static.publish(TFMessage(transforms=[
-    tf(args.world_frame, "odom", 0.0, p0.tolist(), q_odom.tolist()),
+    world_tf,
     tf("base_link", "camera_link", 0.0, CAM_POS, (1, 0, 0, 0)),
     tf("camera_link", "camera_optical_frame", 0.0, (0, 0, 0), q_opt),
     tf("base_link", "lidar_link", 0.0, LIDAR_POS, (1, 0, 0, 0)),
