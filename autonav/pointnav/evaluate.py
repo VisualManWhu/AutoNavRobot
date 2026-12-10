@@ -129,6 +129,12 @@ def map_panel(mv, run, t, size=(640, 480)):
     return img
 
 
+def _writer(path):  # H.264 so the clips play in browsers / on phones
+    import imageio.v2 as imageio
+    return imageio.get_writer(path, fps=round(1 / CAM_DT), codec="libx264", quality=7, macro_block_size=8,
+                              ffmpeg_params=["-pix_fmt", "yuv420p"])
+
+
 def make_clip(video, mv, run, out_path, speed=2):
     cap = cv2.VideoCapture(video)
     n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
@@ -149,10 +155,38 @@ def make_clip(video, mv, run, out_path, speed=2):
         panel = map_panel(mv, run, t)
         frame = np.concatenate([follow, rgb, panel], axis=1)
         if wr is None:
-            wr = cv2.VideoWriter(out_path, cv2.VideoWriter_fourcc(*"mp4v"), 1 / CAM_DT, (frame.shape[1], frame.shape[0]))
-        wr.write(frame)
+            wr = _writer(out_path)
+        wr.append_data(frame[:, :, ::-1])
     if wr is not None:
-        wr.release()
+        wr.close()
+    return wr is not None
+
+
+def make_full_video(video, mv, runs, out_path, speed=2):
+    """whole benchmark run: every frame [follow cam | head RGB | nav map of the episode active at that time]."""
+    cap = cv2.VideoCapture(video)
+    if int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) <= 0:
+        return False
+    runs = sorted(runs, key=lambda r: r["t_start"])
+    wr, i, k = None, -1, 0
+    while True:
+        ok, f = cap.read()
+        if not ok:
+            break
+        i += 1
+        if i % speed:
+            continue
+        t = (i + 1) * CAM_DT
+        while k + 1 < len(runs) and t >= runs[k + 1]["t_start"] - 3.0:  # next episode starts (incl. reset)
+            k += 1
+        if t < runs[0]["t_start"] - 3.0 or t > runs[-1]["t_end"] + 3.0:
+            continue
+        frame = np.concatenate([f[:, 1280:1920], f[:, :640], map_panel(mv, runs[k], t)], axis=1)
+        if wr is None:
+            wr = _writer(out_path)
+        wr.append_data(frame[:, :, ::-1])
+    if wr is not None:
+        wr.close()
     return wr is not None
 
 
@@ -226,6 +260,8 @@ def main():
             path = f"{out}/clips/{tag}_ep{r['id']:02d}.mp4"
             if make_clip(video, mv, r, path):
                 print("clip:", path)
+    if make_full_video(video, mv, rows, f"{out}/clips/all_episodes_2x.mp4"):
+        print("full video:", f"{out}/clips/all_episodes_2x.mp4")
 
 
 if __name__ == "__main__":
