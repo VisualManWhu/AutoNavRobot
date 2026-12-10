@@ -100,10 +100,14 @@ class FrontierExplorer(Node):
     def now(self):
         return self.get_clock().now().nanoseconds * 1e-9
 
-    def pose(self):
-        try:
-            t = self.tf.lookup_transform("map", "base_footprint", Time())
-        except Exception:  # noqa: BLE001
+    def pose(self, retries=20):
+        for _ in range(retries):  # TF can be briefly unavailable (e.g. while slam_toolbox updates map -> odom)
+            try:
+                t = self.tf.lookup_transform("map", "base_footprint", Time())
+                break
+            except Exception:  # noqa: BLE001
+                rclpy.spin_once(self, timeout_sec=0.05)
+        else:
             return None
         q = t.transform.rotation
         return (t.transform.translation.x, t.transform.translation.y,
@@ -295,6 +299,8 @@ class FrontierExplorer(Node):
         c0, r0 = int((x - ox) / res), int((y - oy) / res)
         k = int(radius / res)
         r_lo, r_hi, c_lo, c_hi = max(0, r0 - k), min(g.shape[0], r0 + k + 1), max(0, c0 - k), min(g.shape[1], c0 + k + 1)
+        if r_lo >= r_hi or c_lo >= c_hi:  # (x, y) is outside the costmap
+            return None
         sub = g[r_lo:r_hi, c_lo:c_hi]
         rr, cc = np.mgrid[r_lo:r_hi, c_lo:c_hi]
         ok = (sub >= 0) & (sub <= max_cost)
@@ -333,12 +339,20 @@ class FrontierExplorer(Node):
                     break
                 start_cost = self.cost_at(p[0], p[1])
                 if isinstance(start_cost, int) and 0 <= start_cost < 50:
-                    # start is fine, so the remaining frontiers are unreachable (seen through windows / closed doors)
-                    self.get_logger().info("no reachable frontier left")
-                    break
+                    # start is fine, so the remaining frontiers look unreachable (seen through windows / closed
+                    # doors); planning can fail transiently, so only give up after 3 rounds with cleared costmaps
+                    self.n_unreachable_rounds = getattr(self, "n_unreachable_rounds", 0) + 1
+                    if self.n_unreachable_rounds >= 3:
+                        self.get_logger().info("no reachable frontier left")
+                        break
+                    self.blacklist = self.blacklist[:-len(cands[:20])] if cands else self.blacklist
+                    self.clear_costmaps()
+                    self.do_spin()
+                    continue
                 self.get_logger().info(f"start cell cost {start_cost} -> unstick")
                 self.unstick()
                 continue
+            self.n_unreachable_rounds = 0
             _, x, y, size, d = best
             yaw = math.atan2(y - p[1], x - p[0])
             self.get_logger().info(f"frontier ({x:.2f},{y:.2f}) size {size:.1f} m, {d:.1f} m away")
