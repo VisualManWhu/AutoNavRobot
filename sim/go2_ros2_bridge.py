@@ -38,7 +38,7 @@ import time
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--scene", default="840873")
-parser.add_argument("--policy", choices=["indoor", "rough", "flat"], default="indoor",
+parser.add_argument("--policy", choices=["indoor", "indoor_rough", "rough", "flat"], default="indoor",
                     help="indoor = our fine-tuned flat policy (sim/train_go2_indoor.py); rough/flat = Isaac Lab pretrained")
 parser.add_argument("--duration", type=float, default=0.0, help="sim seconds to run (0 = forever)")
 parser.add_argument("--no_realtime", action="store_true", help="run as fast as possible instead of <= real time")
@@ -124,7 +124,7 @@ LIDAR_RES_DEG = 1.0
 LIDAR_RANGE = (0.10, 20.0)
 
 # ---------------- env cfg ----------------
-cfg = UnitreeGo2RoughEnvCfg_PLAY() if args.policy == "rough" else UnitreeGo2FlatEnvCfg_PLAY()  # indoor = flat cfg
+cfg = UnitreeGo2RoughEnvCfg_PLAY() if "rough" in args.policy else UnitreeGo2FlatEnvCfg_PLAY()  # indoor = flat cfg
 cfg.curriculum.terrain_levels = None
 cfg.scene.num_envs = 1
 cfg.scene.env_spacing = 0.0
@@ -133,7 +133,7 @@ cfg.scene.terrain = TerrainImporterCfg(prim_path="/World/ground", terrain_type="
 cfg.scene.depth_mesh = AssetBaseCfg(
     prim_path="/World/depth_mesh", spawn=sim_utils.UsdFileCfg(usd_path=paths["depth_mesh"], visible=False)
 )
-if args.policy == "rough":
+if "rough" in args.policy:
     cfg.scene.height_scanner.mesh_prim_paths = ["/World/depth_mesh"]
     cfg.scene.height_scanner.offset.pos = (0.0, 0.0, 0.6)  # below the ceiling
 cfg.scene.robot.init_state.pos = (sx, sy, 0.42)
@@ -198,7 +198,7 @@ if args.record or args.gui:
 cfg.sim.render_interval = cfg.decimation * args.cam_every  # render (and update cameras) every cam_every policy steps
 
 env = ManagerBasedRLEnv(cfg=cfg)
-agent_cfg = UnitreeGo2RoughPPORunnerCfg() if args.policy == "rough" else UnitreeGo2FlatPPORunnerCfg()
+agent_cfg = UnitreeGo2RoughPPORunnerCfg() if "rough" in args.policy else UnitreeGo2FlatPPORunnerCfg()
 wenv = RslRlVecEnvWrapper(env, clip_actions=agent_cfg.clip_actions)
 runner = OnPolicyRunner(wenv, agent_cfg.to_dict(), log_dir=None, device=env.device)
 runner.load(f"/workspace/autonav/data/checkpoints/go2_{args.policy}/checkpoint.pt")

@@ -21,7 +21,7 @@ import time
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--scene", default="840873")
-parser.add_argument("--policy", choices=["indoor", "rough", "flat"], default="indoor",
+parser.add_argument("--policy", choices=["indoor", "indoor_rough", "rough", "flat"], default="indoor",
                     help="indoor = our fine-tuned flat policy (sim/train_go2_indoor.py); rough (height scan on the scene mesh) / flat = Isaac Lab pretrained")
 parser.add_argument("--checkpoint", default=None)
 parser.add_argument("--out", default=None)
@@ -96,7 +96,7 @@ print(f"[DEMO] spawn candidate x={sx:.2f} y={sy:.2f} yaw={np.degrees(syaw):.0f}d
 
 # ---------------- env cfg ----------------
 args.checkpoint = args.checkpoint or f"/workspace/autonav/data/checkpoints/go2_{args.policy}/checkpoint.pt"
-cfg = UnitreeGo2RoughEnvCfg_PLAY() if args.policy == "rough" else UnitreeGo2FlatEnvCfg_PLAY()  # indoor = flat cfg
+cfg = UnitreeGo2RoughEnvCfg_PLAY() if "rough" in args.policy else UnitreeGo2FlatEnvCfg_PLAY()  # indoor = flat cfg
 cfg.curriculum.terrain_levels = None
 cfg.scene.num_envs = 1
 cfg.scene.env_spacing = 0.0
@@ -105,7 +105,7 @@ if not args.plane:
     cfg.scene.terrain = TerrainImporterCfg(prim_path="/World/ground", terrain_type="usd", usd_path=paths["usda"])
 else:
     cfg.scene.terrain = TerrainImporterCfg(prim_path="/World/ground", terrain_type="plane")
-if args.policy == "rough" and not args.plane:  # the policy's height scan rays hit the merged collision mesh
+if "rough" in args.policy and not args.plane:  # the policy's height scan rays hit the merged collision mesh
     cfg.scene.height_scanner.mesh_prim_paths = ["/World/depth_mesh"]
     # rays normally start 20 m above the base; indoors that hits the ceiling, so start them 0.6 m above the base
     # (the observation is base_z - hit_z - 0.5, independent of where the rays start)
@@ -160,7 +160,7 @@ cfg.scene.chase_cam = CameraCfg(
 cfg.sim.render_interval = cfg.decimation
 
 env = ManagerBasedRLEnv(cfg=cfg)
-agent_cfg = UnitreeGo2RoughPPORunnerCfg() if args.policy == "rough" else UnitreeGo2FlatPPORunnerCfg()
+agent_cfg = UnitreeGo2RoughPPORunnerCfg() if "rough" in args.policy else UnitreeGo2FlatPPORunnerCfg()
 wenv = RslRlVecEnvWrapper(env, clip_actions=agent_cfg.clip_actions)
 runner = OnPolicyRunner(wenv, agent_cfg.to_dict(), log_dir=None, device=env.device)
 runner.load(args.checkpoint)

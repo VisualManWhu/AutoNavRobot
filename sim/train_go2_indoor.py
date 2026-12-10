@@ -26,6 +26,9 @@ parser.add_argument("--iterations", type=int, default=800)
 parser.add_argument("--num_envs", type=int, default=4096)
 parser.add_argument("--init", default="/workspace/autonav/data/checkpoints/go2_flat/checkpoint.pt")
 parser.add_argument("--out", default="/workspace/autonav/data/checkpoints/go2_indoor")
+parser.add_argument("--perceptive", action="store_true",
+                    help="indoor_rough: start from the rough (height-scan) policy; scan rays start 0.6 m above the base "
+                         "like indoors (below ceilings); trained in clutter (implies --obstacles)")
 parser.add_argument("--obstacles", action="store_true",
                     help="v3: train among random boxes / low clutter with a body-contact penalty")
 from isaaclab.app import AppLauncher
@@ -42,8 +45,12 @@ from isaaclab.envs import ManagerBasedRLEnv
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.sensors import ContactSensor
 from isaaclab_rl.rsl_rl import RslRlVecEnvWrapper
-from isaaclab_tasks.manager_based.locomotion.velocity.config.go2.agents.rsl_rl_ppo_cfg import UnitreeGo2FlatPPORunnerCfg
+from isaaclab_tasks.manager_based.locomotion.velocity.config.go2.agents.rsl_rl_ppo_cfg import (
+    UnitreeGo2FlatPPORunnerCfg,
+    UnitreeGo2RoughPPORunnerCfg,
+)
 from isaaclab_tasks.manager_based.locomotion.velocity.config.go2.flat_env_cfg import UnitreeGo2FlatEnvCfg
+from isaaclab_tasks.manager_based.locomotion.velocity.config.go2.rough_env_cfg import UnitreeGo2RoughEnvCfg
 from isaaclab.envs.mdp.commands import UniformVelocityCommand
 from rsl_rl.runners import OnPolicyRunner
 
@@ -83,7 +90,13 @@ class TurnInPlaceVelocityCommand(UniformVelocityCommand):
         self.vel_command_b[ids, 2] = torch.sign(wz) * torch.clamp(wz.abs(), min=0.3)
 
 
-cfg = UnitreeGo2FlatEnvCfg()
+if args.perceptive:
+    args.obstacles = True
+cfg = UnitreeGo2RoughEnvCfg() if args.perceptive else UnitreeGo2FlatEnvCfg()
+if args.perceptive:
+    cfg.scene.height_scanner.offset.pos = (0.0, 0.0, 0.6)  # same as deployment indoors
+    cfg.curriculum.terrain_levels = None
+    cfg.events.push_robot = None
 cfg.scene.num_envs = args.num_envs
 cfg.commands.base_velocity.class_type = TurnInPlaceVelocityCommand
 cfg.commands.base_velocity.heading_command = False
@@ -135,7 +148,7 @@ if args.obstacles:
 
 env = ManagerBasedRLEnv(cfg=cfg)
 
-agent = UnitreeGo2FlatPPORunnerCfg()
+agent = UnitreeGo2RoughPPORunnerCfg() if args.perceptive else UnitreeGo2FlatPPORunnerCfg()
 agent.max_iterations = args.iterations
 agent.experiment_name = "go2_indoor"
 wenv = RslRlVecEnvWrapper(env, clip_actions=agent.clip_actions)
