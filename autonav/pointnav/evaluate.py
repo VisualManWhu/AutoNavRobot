@@ -102,6 +102,18 @@ def map_panel(mv, run, t, size=(640, 480)):
         pl = [P(*q) for q in plans[-1]["pts"]]
         for a, b in zip(pl, pl[1:]):
             cv2.line(img, a, b, (255, 140, 0), 2)
+    dv = [e for e in run.get("doors", []) if e["t"] <= t]
+    if dv:  # perceived passage: jambs (magenta), midline / direction (purple), phase
+        e = dv[-1]
+        d = e["door"]
+        j0, j1 = P(*d["jambs"][0]), P(*d["jambs"][1])
+        cv2.line(img, j0, j1, (200, 0, 200), 3)
+        cv2.circle(img, j0, 4, (200, 0, 200), -1)
+        cv2.circle(img, j1, 4, (200, 0, 200), -1)
+        c, n, L = np.array(d["center"]), np.array(d["n"]), max(d.get("length", 0.0), 0.1)
+        cv2.arrowedLine(img, P(*(c - n * (L / 2 + 0.6))), P(*(c + n * (L / 2 + 0.45))), (150, 0, 120), 1, tipLength=0.15)
+        cv2.putText(img, f"passage {e['phase']}  w={d['width']:.2f} m", (8, 66), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
+                    (150, 0, 120), 1, cv2.LINE_AA)
     tr = [p for p in run["traj"] if p[0] <= t]
     for a, b in zip(tr, tr[1:]):
         cv2.line(img, P(a[1], a[2]), P(b[1], b[2]), (40, 160, 40), 2)
@@ -135,6 +147,26 @@ def _writer(path):  # H.264 so the clips play in browsers / on phones
                               ffmpeg_params=["-pix_fmt", "yuv420p"])
 
 
+def draw_jambs_rgb(rgb, run, t, cam=(0.32, 0.0, 0.34), f=320.0):
+    """project the perceived jambs (vertical posts 0-1 m) into the head camera (pose from the trajectory, no pitch)."""
+    dv = [e for e in run.get("doors", []) if e["t"] <= t]
+    tr = [p for p in run["traj"] if p[0] <= t]
+    if not dv or not tr or t - dv[-1]["t"] > 30:
+        return
+    _, x, y, yaw = tr[-1]
+    cx, cy = x + cam[0] * math.cos(yaw), y + cam[0] * math.sin(yaw)
+    for j in dv[-1]["door"]["jambs"]:
+        dx, dy = j[0] - cx, j[1] - cy
+        fwd = dx * math.cos(yaw) + dy * math.sin(yaw)
+        left = -dx * math.sin(yaw) + dy * math.cos(yaw)
+        if fwd < 0.2:
+            continue
+        u = int(320 - f * left / fwd)
+        v0, v1 = int(240 + f * (cam[2] - 0.0) / fwd), int(240 + f * (cam[2] - 1.0) / fwd)
+        if -50 < u < 690:
+            cv2.line(rgb, (u, max(v1, 0)), (u, min(v0, 479)), (200, 0, 200), 3)
+
+
 def make_clip(video, mv, run, out_path, speed=2):
     cap = cv2.VideoCapture(video)
     n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
@@ -151,7 +183,8 @@ def make_clip(video, mv, run, out_path, speed=2):
         if (i - i0) % speed:
             continue
         t = (i + 1) * CAM_DT
-        rgb, follow = f[:, :640], f[:, 1280:1920]
+        rgb, follow = f[:, :640].copy(), f[:, 1280:1920]
+        draw_jambs_rgb(rgb, run, t)
         panel = map_panel(mv, run, t)
         frame = np.concatenate([follow, rgb, panel], axis=1)
         if wr is None:
@@ -181,7 +214,9 @@ def make_full_video(video, mv, runs, out_path, speed=2):
             k += 1
         if t < runs[0]["t_start"] - 3.0 or t > runs[-1]["t_end"] + 3.0:
             continue
-        frame = np.concatenate([f[:, 1280:1920], f[:, :640], map_panel(mv, runs[k], t)], axis=1)
+        rgb = f[:, :640].copy()
+        draw_jambs_rgb(rgb, runs[k], t)
+        frame = np.concatenate([f[:, 1280:1920], rgb, map_panel(mv, runs[k], t)], axis=1)
         if wr is None:
             wr = _writer(out_path)
         wr.append_data(frame[:, :, ::-1])
