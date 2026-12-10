@@ -21,8 +21,17 @@ previous step; one change at a time.
    layer modelled on EmbodiedAgent `laptop/slam/traverse_grid.py` (github.com/VisualManWhu/EmbodiedAgent): SAFE where
    driven, DANGER where blocked / stuck / fallen, cleared after successful passes. Output `nav_msgs/OccupancyGrid`
    to Nav2, persisted to disk. No sensor noise for now; GT pose first.
-3. **Semantic cost layer** (open-vocab segmentation projected with depth: glass/mirrors, low clutter, doorways,
-   people) merged into the costmap of step 2, linked to the M2 object memory.
+3. **Semantic layer**, in two parts:
+   a. **3D semantic segmentation quality first** (the foundation): benchmark the 3D semantic map against the scene
+      GT (labels.json instances; cell/voxel-level GT from points inside the GT boxes): per-class precision / recall /
+      IoU, vs. viewing distance. M2 baseline (Grounding DINO tiny boxes + depth, multi-view votes): P ~65 %, R ~30-36 %
+      of seen objects @1 m. Levers: stronger open-vocab detector / SAM2 masks / CLIP re-scoring, mask-level multi-view
+      voxel fusion, distance gating against 3DGS close-range blur, active re-observation.
+   b. **Semantic cost layer** merged into the costmap of step 2. Costs = class rules as the *initial prior*, overridden
+      by *learned experience* (higher priority): traversal outcomes (passed / slowed / stuck / contact / fall) update a
+      per-cell experience layer and a per-class trouble rate (Bayesian, weight grows with evidence count); cell
+      experience > learned class cost > rule prior. Hard-safety classes (drops, glass) are never lowered by
+      experience alone. Semantics only add cost, never delete geometric obstacles.
 4. **Estimated pose instead of GT:** leg odometry (+ IMU) and AMCL on the fixed prior map (corrected map used only for
    navigation, never for localization); shadow mode first (estimate logged next to GT, ATE), then closed loop.
 5. **VLM route selection** (slow layer: candidate local trajectories drawn on the image, VLM picks; geometric
