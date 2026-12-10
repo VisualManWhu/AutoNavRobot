@@ -17,9 +17,11 @@ echo "[pointnav] sim ready"
 MAP_YAML=/ws/data/pointnav/${MAP_NAME:-$SCENE}/map.yaml NAV2_PARAMS=${NAV2_PARAMS:-} MEMORY_MAP=${MEMORY_MAP:+/ws/$REL/nav_memory.npz} scripts/nav2_up.sh >"$OUT/nav2.log" 2>&1 &
 until grep -q "lifecycle_manager_navigation.*Managed nodes are active" "$OUT/nav2.log" 2>/dev/null; do sleep 2; done
 echo "[pointnav] nav2 active"
+if [ "${RECORD_KF:-1}" = "1" ]; then .venv/bin/python -m autonav.ros.keyframe_recorder --out "$OUT" >"$OUT/kf.log" 2>&1 & KFPID=$!; fi
 if [ -n "${RGB_DOORS:-}" ]; then .venv/bin/python -m autonav.ros.door_rgb_node --out "$OUT" >"$OUT/door_rgb.log" 2>&1 & RGBPID=$!; fi
 sg docker -c "docker exec --user $(id -u):$(id -g) -e HOME=/tmp -w /ws autonav-nav2 bash -c 'source /opt/ros/jazzy/setup.bash && python3 -m ${RUNNER:-autonav.ros.pointnav_runner} --episodes config/pointnav_$SCENE.json --log $REL/runs.json'" >"$OUT/runner.log" 2>&1
 echo "[pointnav] episodes done"
 [ -n "${RGBPID:-}" ] && kill $RGBPID && sleep 3
+[ -n "${KFPID:-}" ] && kill $KFPID
 scripts/sim_stop.sh
 .venv/bin/python -m autonav.pointnav.evaluate --scene "$SCENE$TAG" --igs "data/InteriorGS/$IGS" | tee "$OUT/summary.txt"
