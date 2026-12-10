@@ -49,6 +49,9 @@ parser.add_argument("--no_recover", dest="recover", action="store_false",
 parser.add_argument("--world_frame", default="map",
                     help="name of the scene world frame published as <world_frame> -> odom. Use 'world' when a SLAM node "
                          "owns 'map' (M3); default 'map' for teleop/rviz without SLAM")
+parser.add_argument("--rescue", action="store_true",
+                    help="eval aid: if the robot is wedged (commanded to move but no motion for 8 s), lift it 0.4 m "
+                         "away from the obstacle and count it as a rescue (a human would have to free the real robot)")
 parser.add_argument("--gui", action="store_true", help="open the Isaac Sim window (needs DISPLAY in the container)")
 parser.add_argument("--cmd_timeout", type=float, default=0.5,
                     help="stop if no /cmd_vel for this many seconds (<=0: keep the last command, like keyboard teleop)")
@@ -75,6 +78,7 @@ def _die(exc_type, exc, tb):  # Kit keeps running after an uncaught exception; e
 
 sys.excepthook = _die
 
+import math
 import numpy as np
 import torch
 
@@ -312,6 +316,7 @@ print(f"[BRIDGE] ready: scene={args.scene} spawn=({sx:.2f},{sy:.2f},{np.degrees(
       f"dt={dt} cam every {args.cam_every} steps; ranges vx={VX_LIM} vy={VY_LIM} wz={WZ_LIM}")
 k = 0
 fallen_steps, n_recover = 0, 0
+wedge_ref, n_rescue = None, 0
 t_wall0 = time.monotonic()
 stats = {"rgb": 0, "scan": 0, "odom": 0}
 while simulation_app.is_running():
@@ -339,6 +344,35 @@ while simulation_app.is_running():
         actions = policy(obs)
         obs, _, _, _ = wenv.step(actions)
     k += 1
+    # wedged detection (eval aid, --rescue): commanded motion but neither translation nor rotation for 8 s
+    if args.rescue:
+        moving_cmd = abs(vx) > 0.1 or abs(wz) > 0.3
+        pw_now = robot.data.root_pos_w[0, :2]
+        hq_now = float(robot.data.heading_w[0])
+        if wedge_ref is None or not moving_cmd or float(torch.linalg.norm(pw_now - wedge_ref[0])) > 0.08 or \
+                abs(math.atan2(math.sin(hq_now - wedge_ref[1]), math.cos(hq_now - wedge_ref[1]))) > 0.1:
+            wedge_ref = (pw_now.clone(), hq_now, k)
+        elif (k - wedge_ref[2]) * dt > 8.0:
+            # move 0.4 m toward the most open direction of the 2D scan
+            hits_w = lidar.data.ray_hits_w[0, :, :2]
+            rel_w = hits_w - pw_now
+            dist_w = torch.linalg.norm(rel_w, dim=-1)
+            dist_w = torch.where(torch.isfinite(dist_w), dist_w, torch.full_like(dist_w, 20.0))
+            j = int(torch.argmax(torch.clamp(dist_w, max=3.0) + 0.01 * torch.rand_like(dist_w)))
+            dirv = rel_w[j] / max(float(dist_w[j]), 1e-3)
+            with torch.inference_mode():
+                pose = robot.data.default_root_state[:, :7].clone()
+                pose[:, :2] = pw_now + 0.4 * dirv
+                hqt = torch.tensor([hq_now + math.pi / 2], device=env.device)
+                pose[:, 3:7] = quat_from_euler_xyz(torch.zeros_like(hqt), torch.zeros_like(hqt), hqt)
+                robot.write_root_pose_to_sim(pose)
+                robot.write_root_velocity_to_sim(torch.zeros(1, 6, device=env.device))
+                robot.write_joint_state_to_sim(robot.data.default_joint_pos.clone(), torch.zeros_like(robot.data.default_joint_vel))
+                obs = wenv.get_observations()
+            n_rescue += 1
+            wedge_ref = None
+            print(f"[BRIDGE] t={k * dt:.1f}s robot wedged -> rescue #{n_rescue}: moved 0.4 m to "
+                  f"({float(pose[0, 0]):.2f},{float(pose[0, 1]):.2f})")
     # fall detection -> recovery stand: put the robot back upright where it lies (heading kept), counted in the log
     g_b = robot.data.projected_gravity_b[0]
     fallen_steps = fallen_steps + 1 if float(-g_b[2]) < 0.5 else 0  # tilt > 60 deg
@@ -493,7 +527,7 @@ if writer is not None:
     writer.close()
     if os.environ.get("HOST_UID"):
         os.chown(os.path.join("/workspace/autonav", args.record), int(os.environ["HOST_UID"]), int(os.environ["HOST_GID"]))
-print(f"[BRIDGE] done: sim {k * dt:.1f}s in {time.monotonic() - t_wall0:.1f}s wall, recoveries={n_recover}")
+print(f"[BRIDGE] done: sim {k * dt:.1f}s in {time.monotonic() - t_wall0:.1f}s wall, recoveries={n_recover}, rescues={n_rescue}")
 node.destroy_node()
 rclpy.shutdown()
 env.close()
