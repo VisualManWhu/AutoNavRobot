@@ -25,7 +25,8 @@ from nav2_msgs.srv import ClearEntireCostmap
 from nav_msgs.msg import OccupancyGrid
 from rclpy.action import ActionClient
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
+from sensor_msgs.msg import LaserScan
 from rclpy.time import Time
 from std_msgs.msg import String
 from tf2_ros import Buffer, TransformListener
@@ -81,10 +82,17 @@ class FrontierExplorer(Node):
         self.planner = ActionClient(self, ComputePathToPose, "compute_path_to_pose")
         self.pub_status = self.create_publisher(String, "/explore/status", 10)
         self.pub_cmd = self.create_publisher(Twist, "/cmd_vel", 10)
+        self.n_recoveries = 0
+        self.scan_l1 = None
+        self.create_subscription(LaserScan, "/scan_l1", self.on_scan_l1, qos_profile_sensor_data)
         self.clear_srv = [self.create_client(ClearEntireCostmap, s) for s in
                           ("/local_costmap/clear_entirely_local_costmap", "/global_costmap/clear_entirely_global_costmap")]
         self.blacklist = []
         self.log = dict(goals=[], path_len=0.0)
+
+    def on_scan_l1(self, m):
+        r = np.asarray(m.ranges, float)
+        self.scan_l1 = (m.angle_min + np.arange(len(r)) * m.angle_increment, r)
 
     def on_map(self, m):
         self.map = m
@@ -177,7 +185,22 @@ class FrontierExplorer(Node):
         P = np.array([[p.pose.position.x, p.pose.position.y] for p in rf.result().result.path.poses])
         return float(np.linalg.norm(np.diff(P, axis=0), axis=1).sum()) if len(P) > 1 else 0.0
 
-    def go(self, x, y, yaw, timeout):
+    def go(self, x, y, yaw, timeout, attempts=3):
+        """NavigateToPose with a progress watchdog: if the robot moves < 0.2 m in 10 s (wedged against furniture,
+        a door leaf, ...), cancel, run the recovery (back off, turn away, clear costmaps) and retry; give up after
+        `attempts` tries (the caller blacklists the goal)."""
+        for k in range(attempts):
+            res = self._go_once(x, y, yaw, timeout)
+            if res == "ok":
+                return True
+            if res != "stuck":
+                return False
+            self.n_recoveries += 1
+            self.get_logger().warn(f"no progress -> recovery #{self.n_recoveries} (attempt {k + 1}/{attempts})")
+            self.recover()
+        return False
+
+    def _go_once(self, x, y, yaw, timeout):
         g = NavigateToPose.Goal()
         ps = PoseStamped()
         ps.header.frame_id = "map"
@@ -187,17 +210,50 @@ class FrontierExplorer(Node):
         g.pose = ps
         f = self.nav.send_goal_async(g)
         if not self.wait(f, 10) or not f.result().accepted:
-            return False
+            return "rejected"
         h = f.result()
         rf = h.get_result_async()
         t0 = self.now()
+        p0, tp = self.pose(), self.now()
         while not rf.done():
             self.wait(rf, 1.0)
+            p = self.pose()
+            if p and p0 and math.hypot(p[0] - p0[0], p[1] - p0[1]) > 0.2:
+                p0, tp = p, self.now()
+            elif p and math.hypot(p[0] - x, p[1] - y) > 0.5 and self.now() - tp > 10.0:
+                h.cancel_goal_async()
+                self.wait(rf, 5)
+                return "stuck"
             if self.now() - t0 > timeout:
                 h.cancel_goal_async()
                 self.wait(rf, 5)
-                return False
-        return rf.result().status == GoalStatus.STATUS_SUCCEEDED
+                return "timeout"
+        return "ok" if rf.result().status == GoalStatus.STATUS_SUCCEEDED else "failed"
+
+    def recover(self):
+        """Back off from whatever the robot is pressed against and turn toward the most open direction
+        (from /scan_l1, which includes obstacles up to head height), then clear the costmaps."""
+        rng = self.scan_l1
+        turn = 1.0
+        back = -0.25
+        if rng is not None:
+            r = np.where(np.isfinite(rng[1]), rng[1], 10.0)
+            a = rng[0]
+            front = r[np.abs(a) < 0.6].min() if (np.abs(a) < 0.6).any() else 10
+            rear = r[np.abs(np.abs(a) - math.pi) < 0.6].min() if (np.abs(np.abs(a) - math.pi) < 0.6).any() else 10
+            back = -0.25 if rear > front else 0.25  # move away from the closer side
+            left = r[(a > 0.4) & (a < 2.0)].mean() if ((a > 0.4) & (a < 2.0)).any() else 0
+            right = r[(a < -0.4) & (a > -2.0)].mean() if ((a < -0.4) & (a > -2.0)).any() else 0
+            turn = 1.0 if left >= right else -1.0
+        for vx, wz, dur in ((back, 0.0, 1.5), (0.0, 0.8 * turn, 2.0)):
+            m = Twist()
+            m.linear.x, m.angular.z = vx, wz
+            t0 = self.now()
+            while self.now() - t0 < dur:
+                self.pub_cmd.publish(m)
+                rclpy.spin_once(self, timeout_sec=0.05)
+        self.pub_cmd.publish(Twist())
+        self.clear_costmaps()
 
     def pick(self, p):
         m = self.map
@@ -294,6 +350,7 @@ class FrontierExplorer(Node):
             if ok:
                 self.do_spin()
         self.log["duration"] = self.now() - start
+        self.log["recoveries"] = self.n_recoveries
         self.get_logger().info(f"exploration done: {len(self.log['goals'])} goals, path {self.log['path_len']:.1f} m, "
                                f"{self.log['duration']:.0f} s")
         if self.a.log:

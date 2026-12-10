@@ -13,6 +13,7 @@ Changes vs Isaac-Velocity-Flat-Unitree-Go2-v0:
 Starts from the pretrained flat checkpoint.
 
     sim/run_in_isaaclab.sh sim/train_go2_indoor.py --iterations 600
+    v3 (clutter): sim/run_in_isaaclab.sh sim/train_go2_indoor.py --obstacles --init <v2 ckpt> --out .../go2_indoor_v3
 """
 import argparse
 import builtins
@@ -25,6 +26,8 @@ parser.add_argument("--iterations", type=int, default=800)
 parser.add_argument("--num_envs", type=int, default=4096)
 parser.add_argument("--init", default="/workspace/autonav/data/checkpoints/go2_flat/checkpoint.pt")
 parser.add_argument("--out", default="/workspace/autonav/data/checkpoints/go2_indoor")
+parser.add_argument("--obstacles", action="store_true",
+                    help="v3: train among random boxes / low clutter with a body-contact penalty")
 from isaaclab.app import AppLauncher
 
 AppLauncher.add_app_launcher_args(parser)
@@ -99,7 +102,39 @@ from isaaclab.managers import RewardTermCfg
 cfg.rewards.stand_still = RewardTermCfg(func=stand_still_joint_deviation, weight=-0.5,
                                         params={"command_name": "base_velocity"})
 
+if args.obstacles:
+    # v3: indoor-like clutter. The policy is blind (proprioception only), so it cannot avoid obstacles; what it can
+    # learn is to stay upright and keep turning / backing off when its body is pushed against something, and to
+    # step over low clutter (cables, rugs, thresholds).
+    import isaaclab.terrains as terrain_gen
+    from isaaclab.terrains import TerrainGeneratorCfg, TerrainImporterCfg
+    from isaaclab.managers import RewardTermCfg
+    import isaaclab_tasks.manager_based.locomotion.velocity.mdp as vmdp
+
+    B = terrain_gen.MeshRepeatedBoxesTerrainCfg
+    cfg.scene.terrain = TerrainImporterCfg(
+        prim_path="/World/ground", terrain_type="generator", max_init_terrain_level=None,
+        terrain_generator=TerrainGeneratorCfg(
+            size=(8.0, 8.0), border_width=10.0, num_rows=8, num_cols=10, horizontal_scale=0.1, vertical_scale=0.005,
+            slope_threshold=0.75, use_cache=False, curriculum=False,
+            sub_terrains={
+                "flat": terrain_gen.MeshPlaneTerrainCfg(proportion=0.3),
+                "furniture": B(proportion=0.4, platform_width=1.6,
+                               object_params_start=B.ObjectCfg(num_objects=10, height=0.30, size=(0.3, 0.3)),
+                               object_params_end=B.ObjectCfg(num_objects=22, height=0.70, size=(0.8, 0.8))),
+                "clutter": terrain_gen.MeshRandomGridTerrainCfg(proportion=0.3, grid_width=0.45,
+                                                                grid_height_range=(0.01, 0.06), platform_width=1.6),
+            }),
+        physics_material=cfg.scene.terrain.physics_material,
+    )
+    cfg.rewards.body_contact = RewardTermCfg(
+        func=vmdp.undesired_contacts, weight=-1.0,
+        params={"sensor_cfg": SceneEntityCfg("contact_forces", body_names=["base", ".*_thigh", ".*_hip"]),
+                "threshold": 1.0})
+    cfg.terminations.base_contact = None  # bumping the body into furniture must not end the episode; it is penalized
+
 env = ManagerBasedRLEnv(cfg=cfg)
+
 agent = UnitreeGo2FlatPPORunnerCfg()
 agent.max_iterations = args.iterations
 agent.experiment_name = "go2_indoor"

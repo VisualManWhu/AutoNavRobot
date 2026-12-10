@@ -27,6 +27,9 @@ parser.add_argument("--checkpoint", default=None)
 parser.add_argument("--out", default=None)
 parser.add_argument("--seconds", type=float, default=30.0)
 parser.add_argument("--cmd_test", action="store_true", help="debug: fixed list of (vx, wz) commands, 3 s each")
+parser.add_argument("--spawn", default=None, help="x,y,yaw_deg in the scene world frame (default: auto)")
+parser.add_argument("--cmd_seq", default=None,
+                    help="debug: 'vx,wz,seconds;...' fixed command sequence (overrides cmd_test)")
 parser.add_argument("--stand_s", type=float, default=3.0, help="cmd_test: duration of the initial standing phase")
 parser.add_argument("--scan_start", type=float, default=0.6, help="height-scan ray start above the base (m)")
 parser.add_argument("--plane", action="store_true", help="debug: flat ground plane instead of the scene (height reference)")
@@ -86,6 +89,9 @@ os.makedirs(f"{out_dir}/frames", exist_ok=True)
 
 # ---------------- spawn ----------------
 sx, sy, syaw, sclr, sfree = pick_spawn(args.scene)
+if args.spawn:
+    sx, sy, _yd = (float(v) for v in args.spawn.split(","))
+    syaw = float(np.radians(_yd))
 print(f"[DEMO] spawn candidate x={sx:.2f} y={sy:.2f} yaw={np.degrees(syaw):.0f}deg clearance={sclr:.2f}m free_ahead={sfree:.2f}m")
 
 # ---------------- env cfg ----------------
@@ -239,7 +245,16 @@ for k in range(total_steps):
     clr = (front_clearance(d_rc, dcam.data.pos_w[0], dcam.data.quat_w_world[0], robot.data.root_pos_w[0],
                            float(robot.data.heading_w[0])) if d_rc is not None else 20.0)
     stopped = False
-    if args.cmd_test:
+    if args.cmd_seq:
+        seq = [tuple(float(v) for v in s.split(",")) for s in args.cmd_seq.split(";")]
+        phase, safe = "cmd_seq", True
+        acc, (vx, wz) = 0.0, (0.0, 0.0)
+        for svx, swz, sdur in seq:
+            if tk < acc + sdur:
+                vx, wz = svx, swz
+                break
+            acc += sdur
+    elif args.cmd_test:
         tests = [(0.0, 0.0), (0.5, 0.0), (0.0, 0.8), (0.3, 0.8), (-0.2, 0.8), (0.5, 0.5), (0.0, -0.8), (0.2, -0.8), (0.5, 0.0)]
         phase, safe = "cmd_test", True
         tt = tk - args.stand_s + 3.0 if tk >= args.stand_s else 0.0  # first (standing) entry lasts stand_s
