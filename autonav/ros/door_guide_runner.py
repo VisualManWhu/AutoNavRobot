@@ -42,6 +42,11 @@ def wrap(a):
     return math.atan2(math.sin(a), math.cos(a))
 
 
+def dz(v, vmin, vmax):
+    """dead-zone compensation: keep the sign, magnitude clipped to [vmin, vmax]."""
+    return math.copysign(min(max(abs(v), vmin), vmax), v) if v != 0 else 0.0
+
+
 def tf_matrix(t):
     q = t.transform.rotation
     x, y, z, w = q.x, q.y, q.z, q.w
@@ -62,7 +67,16 @@ class DoorGuideRunner(PointNavRunner):
         self.last_door_t = -1e9
         self.plan_xy = None
         self.K = None
-        self.pub_guide = self.create_publisher(Twist, "/cmd_vel_smoothed", 10)
+        # into Nav2's command chain (controller output -> velocity_smoother -> collision_monitor -> /cmd_vel): the
+        # geometric safety layer stays in force for every guide command
+        self.pub_guide = self.create_publisher(Twist, "/cmd_vel_smoothed", 10)  # into collision_monitor (the smoother allows no vy)
+        # inside a tight passage the collision_monitor stop box (0.80 x 0.44 m) cannot pass a 0.57 m opening with a few
+        # degrees of yaw; there the guide drives /cmd_vel directly with its own body-outline stop check (body_blocked)
+        self.pub_direct = self.create_publisher(Twist, "/cmd_vel", 10)
+        self.direct = False
+        self.n_body_stops = 0
+        from lifecycle_msgs.srv import ChangeState
+        self.cm_lc = self.create_client(ChangeState, "/collision_monitor/change_state")
         self.create_subscription(LaserScan, "/scan", self.on_scan, qos_profile_sensor_data)
         self.create_subscription(LaserScan, "/scan_l1", self.on_scan_l1_hits, qos_profile_sensor_data)
         self.create_subscription(CameraInfo, "/camera/camera_info", self.on_info, qos_profile_sensor_data)
@@ -214,16 +228,53 @@ class DoorGuideRunner(PointNavRunner):
                 return False
 
     # ---------------- the skill
+    def collision_monitor(self, active):
+        """pause Nav2's collision_monitor (lifecycle deactivate) for the tight straight pass, then re-activate it -
+        otherwise it keeps relaying the smoother's zero commands onto /cmd_vel. The guide's own body-outline check
+        replaces it meanwhile."""
+        from lifecycle_msgs.msg import Transition
+        from lifecycle_msgs.srv import ChangeState
+        if not self.cm_lc.service_is_ready():
+            self.get_logger().warn("collision_monitor lifecycle service not ready")
+            return False
+        req = ChangeState.Request()
+        req.transition.id = Transition.TRANSITION_ACTIVATE if active else Transition.TRANSITION_DEACTIVATE
+        f = self.cm_lc.call_async(req)
+        self.wait(f, 3.0)
+        ok = f.done() and f.result() is not None and f.result().success
+        self.get_logger().info(f"collision_monitor {'activate' if active else 'deactivate'}: {ok}")
+        return ok
+
+    def body_blocked(self, vx_b, vy_b, margin=0.01):
+        """own geometric safety check: any /scan_l1 point inside the true body outline (Go2 ~0.70 x 0.31 m) grown by
+        `margin`, on the side we are moving to."""
+        if self.scan_l1 is None:
+            return False
+        a, r = self.scan_l1
+        ok = np.isfinite(r)
+        x, y = r[ok] * np.cos(a[ok]), r[ok] * np.sin(a[ok])
+        inside = (x > -0.36 - margin) & (x < 0.38 + margin) & (np.abs(y) < 0.165 + margin)
+        if not inside.any():
+            return False
+        xi, yi = x[inside], y[inside]
+        return bool(((xi * vx_b + yi * vy_b) > 0).any())  # only block motion toward the contact
+
     def send(self, vx_w, vy_w, wz, yaw):
         m = Twist()
         c, s = math.cos(yaw), math.sin(yaw)
         m.linear.x = c * vx_w + s * vy_w
         m.linear.y = -s * vx_w + c * vy_w
         m.angular.z = wz
-        self.pub_guide.publish(m)
+        if self.direct:
+            if self.body_blocked(m.linear.x, m.linear.y):
+                self.n_body_stops += 1
+                m.linear.x = m.linear.y = 0.0
+            self.pub_direct.publish(m)
+        else:
+            self.pub_guide.publish(m)
 
     def stop(self):
-        self.pub_guide.publish(Twist())
+        (self.pub_direct if self.direct else self.pub_guide).publish(Twist())
 
     def event(self, phase, d, **kw):
         if self.rec is not None:
@@ -238,6 +289,29 @@ class DoorGuideRunner(PointNavRunner):
             return d2
         return d
 
+    def align(self, d, max_s):
+        """turn to the passage normal, then sidestep onto the midline (live-measured)."""
+        yaw_n = math.atan2(d.n[1], d.n[0])
+        t0 = self.now()
+        e_lat = e_yaw = 0.0
+        while self.now() - t0 < max_s:
+            p = self.pose(retries=2)
+            if p is None:
+                break
+            e_lat = float((np.array(p[:2]) - d.center) @ d.u)
+            e_yaw = wrap(yaw_n - p[2])
+            if abs(e_yaw) > 0.035:
+                self.send(0.0, 0.0, dz(1.5 * e_yaw, 0.3, 0.6), p[2])
+            elif abs(e_lat) > 0.02:
+                v = -dz(1.5 * e_lat, 0.2, 0.25) * d.u
+                self.send(v[0], v[1], 0.0, p[2])
+            else:
+                break
+            self.wait_s(0.1)
+        self.stop()
+        self.wait_s(0.3)
+        return e_lat, e_yaw
+
     def pass_passage(self, d, t_end):
         mem = self.memory.update(d)
         self.attempts[id(mem)] = self.attempts.get(id(mem), 0) + 1
@@ -251,48 +325,49 @@ class DoorGuideRunner(PointNavRunner):
             yaw_n = math.atan2(d.n[1], d.n[0])
             pre = d.entry() - 0.6 * d.n
             self.log_state("passage_approach")
-            ok = super().go(float(pre[0]), float(pre[1]), yaw_n, min(40.0, max(5.0, t_end - self.now())), attempts=2)
+            ok = super().go(float(pre[0]), float(pre[1]), yaw_n, min(20.0, max(5.0, t_end - self.now())), attempts=1)
             if not ok:
                 self.event("approach_failed", d)
                 return
-            # fine alignment
+            # fine alignment: yaw first, then sidestep (commands with a minimum magnitude - the walking policy
+            # stands still on small commands)
             self.log_state("passage_align")
             d = self.live(d)
-            yaw_n = math.atan2(d.n[1], d.n[0])
-            t0 = self.now()
-            e_lat = e_yaw = 0.0
-            while self.now() - t0 < 8.0:
-                p = self.pose(retries=2)
-                if p is None:
-                    break
-                e_lat = float((np.array(p[:2]) - d.center) @ d.u)
-                e_yaw = wrap(yaw_n - p[2])
-                if abs(e_yaw) < 0.06 and abs(e_lat) < 0.03:
-                    break
-                v = -np.clip(1.5 * e_lat, -0.2, 0.2) * d.u
-                self.send(v[0], v[1], float(np.clip(1.5 * e_yaw, -0.6, 0.6)), p[2])
-                self.wait_s(0.1)
-            self.stop()
+            e_lat, e_yaw = self.align(d, 12.0)
             self.event("aligned", d, e_lat=round(e_lat, 3), e_yaw_deg=round(math.degrees(e_yaw), 1))
-            # straight through
+            # straight through: forward along n; before the entry, re-align in place if off the midline
             self.log_state("passage_through")
+            self.n_body_stops = 0
             t0 = self.now()
             last_live = t0
             prog = (None, t0)
-            while self.now() - t0 < 20.0:
+            n_realign = 0
+            while self.now() - t0 < 25.0:
                 p = self.pose(retries=2)
                 if p is None:
                     break
                 if self.now() - last_live > 0.5:
                     d = self.live(d)
                     last_live = self.now()
-                past = float((np.array(p[:2]) - d.exit()) @ d.n)
-                if past > 0.45:
+                q = np.array(p[:2])
+                past = float((q - d.exit()) @ d.n)
+                to_entry = float((q - d.entry()) @ d.n)  # < 0: centre before the entry
+                if past > 0.4:
                     break
-                e_lat = float((np.array(p[:2]) - d.center) @ d.u)
+                e_lat = float((q - d.center) @ d.u)
                 e_yaw = wrap(math.atan2(d.n[1], d.n[0]) - p[2])
-                v = 0.2 * d.n - np.clip(1.2 * e_lat, -0.15, 0.15) * d.u
-                self.send(v[0], v[1], float(np.clip(1.5 * e_yaw, -0.5, 0.5)), p[2])
+                # re-align in place only while the body is still clear of the opening (centre >= 0.35 m before it)
+                if to_entry < -0.35 and (abs(e_lat) > 0.04 or abs(e_yaw) > 0.07) and n_realign < 2:
+                    self.stop()
+                    n_realign += 1
+                    self.align(d, 8.0)
+                    prog = (None, self.now())
+                    continue
+                # in the opening: heading correction only; sidestep only if clearly off the midline
+                vy = -dz(1.5 * e_lat, 0.15, 0.2) if (abs(e_lat) > 0.08 or (to_entry < -0.35 and abs(e_lat) > 0.04)) else 0.0
+                wz = dz(2.0 * e_yaw, 0.25, 0.5) if abs(e_yaw) > 0.035 else 0.0
+                v = 0.25 * d.n + vy * d.u
+                self.send(v[0], v[1], wz, p[2])
                 self.wait_s(0.1)
                 if prog[0] is None or math.dist(prog[0], p[:2]) > 0.05:
                     prog = (p[:2], self.now())
@@ -301,12 +376,12 @@ class DoorGuideRunner(PointNavRunner):
             self.stop()
             p = self.pose()
             past = float((np.array(p[:2]) - d.exit()) @ d.n) if p else -9
-            if past > 0.3:
+            if past > 0.2:  # body centre well past the narrow part: Nav2 takes over
                 mem.n_passed += 1
-                self.event("passed", d, t_through=round(self.now() - t0, 1))
+                self.event("passed", d, t_through=round(self.now() - t0, 1), body_stops=self.n_body_stops)
             else:
                 mem.n_stuck += 1
-                self.event("stuck", d, past=round(past, 2))
+                self.event("stuck", d, past=round(past, 2), body_stops=self.n_body_stops)
                 t1 = self.now()
                 while self.now() - t1 < 1.5:  # back out along -n
                     self.send(*(-0.2 * d.n), 0.0, self.pose(retries=1)[2] if self.pose(retries=1) else 0.0)
@@ -315,6 +390,10 @@ class DoorGuideRunner(PointNavRunner):
             self.clear_costmaps()
             self.log_state("navigating")
         finally:
+            if self.direct:
+                self.stop()
+                self.direct = False
+                self.collision_monitor(True)
             self.guiding = False
             self.last_door_t = self.now()
 
@@ -325,7 +404,7 @@ def main():
     ap.add_argument("--log", required=True)
     ap.add_argument("--max_time", type=float, default=0)
     ap.add_argument("--min_size", type=int, default=8)
-    ap.add_argument("--guide_width", type=float, default=0.8, help="use the skill for passages narrower than this")
+    ap.add_argument("--guide_width", type=float, default=0.7, help="use the skill for passages narrower than this")
     a = ap.parse_args()
     rclpy.init()
     n = DoorGuideRunner(a)

@@ -42,6 +42,9 @@ parser.add_argument("--policy", choices=["indoor", "indoor_rough", "rough", "fla
                     help="indoor = our fine-tuned flat policy (sim/train_go2_indoor.py); rough/flat = Isaac Lab pretrained")
 parser.add_argument("--duration", type=float, default=0.0, help="sim seconds to run (0 = forever)")
 parser.add_argument("--no_realtime", action="store_true", help="run as fast as possible instead of <= real time")
+parser.add_argument("--exact_collision", action="store_true",
+                    help="use data/scenes_usda/<id>_exactcol.usda (static colliders as exact triangle meshes instead of "
+                         "convexDecomposition; see sim/make_exact_collision.py)")
 parser.add_argument("--record", default=None, help="mp4 path (relative to repo) for front RGB | depth | follow cam")
 parser.add_argument("--cam_every", type=int, default=3, help="render/publish cameras every N policy steps (50 Hz / N)")
 parser.add_argument("--no_recover", dest="recover", action="store_false",
@@ -111,6 +114,9 @@ sys.path.insert(0, "/workspace/autonav/sim")
 from interiorgs_utils import pick_spawn, scene_paths
 
 paths = scene_paths(args.scene)
+if args.exact_collision:
+    paths["usda"] = paths["usda"].replace(".usda", "_exactcol.usda")
+    print(f"[BRIDGE] exact-triangle collision scene: {paths['usda']}")
 sx, sy, syaw, _, _ = pick_spawn(args.scene)
 
 # ---------------- sensor geometry ----------------

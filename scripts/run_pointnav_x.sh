@@ -11,7 +11,7 @@ source /opt/ros/jazzy/setup.bash
 source "$(dirname "$0")/ros_env.sh"
 sg docker -c "docker kill autonav-sim autonav-nav2" >/dev/null 2>&1
 while sg docker -c "docker ps -a --format '{{.Names}}'" | grep -qE "^autonav-(sim|nav2)$"; do sleep 1; done
-CONTAINER_NAME=autonav-sim sg docker -c "sim/run_in_isaaclab.sh sim/go2_ros2_bridge.py --scene $SCENE --record $REL/sim_view.mp4" >"$OUT/sim.log" 2>&1 &
+CONTAINER_NAME=autonav-sim sg docker -c "sim/run_in_isaaclab.sh sim/go2_ros2_bridge.py --scene $SCENE --record $REL/sim_view.mp4 ${SIM_ARGS:-}" >"$OUT/sim.log" 2>&1 &
 until grep -q "\[BRIDGE\] ready" "$OUT/sim.log" 2>/dev/null; do grep -q Traceback "$OUT/sim.log" && exit 1; sleep 2; done
 echo "[pointnav] sim ready"
 MAP_YAML=/ws/data/pointnav/${MAP_NAME:-$SCENE}/map.yaml NAV2_PARAMS=${NAV2_PARAMS:-} MEMORY_MAP=${MEMORY_MAP:+/ws/$REL/nav_memory.npz} scripts/nav2_up.sh >"$OUT/nav2.log" 2>&1 &
@@ -19,7 +19,7 @@ until grep -q "lifecycle_manager_navigation.*Managed nodes are active" "$OUT/nav
 echo "[pointnav] nav2 active"
 if [ "${RECORD_KF:-1}" = "1" ]; then .venv/bin/python -m autonav.ros.keyframe_recorder --out "$OUT" >"$OUT/kf.log" 2>&1 & KFPID=$!; fi
 if [ -n "${RGB_DOORS:-}" ]; then .venv/bin/python -m autonav.ros.door_rgb_node --out "$OUT" >"$OUT/door_rgb.log" 2>&1 & RGBPID=$!; fi
-sg docker -c "docker exec --user $(id -u):$(id -g) -e HOME=/tmp -w /ws autonav-nav2 bash -c 'source /opt/ros/jazzy/setup.bash && python3 -m ${RUNNER:-autonav.ros.pointnav_runner} --episodes config/pointnav_$SCENE.json --log $REL/runs.json'" >"$OUT/runner.log" 2>&1
+sg docker -c "docker exec --user $(id -u):$(id -g) -e HOME=/tmp -w /ws autonav-nav2 bash -c 'source /opt/ros/jazzy/setup.bash && python3 -m ${RUNNER:-autonav.ros.pointnav_runner} --episodes ${EPISODES:-config/pointnav_$SCENE.json} --log $REL/runs.json'" >"$OUT/runner.log" 2>&1
 echo "[pointnav] episodes done"
 [ -n "${RGBPID:-}" ] && kill $RGBPID && sleep 3
 [ -n "${KFPID:-}" ] && kill $KFPID
