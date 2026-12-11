@@ -58,7 +58,125 @@ class M2Pipeline:
         return out
 
 
-PIPELINES = {"m2": M2Pipeline}
+class GatedPipeline(M2Pipeline):
+    """M2 + distance gating: only detections viewed from GATE metres (the 3DGS views are blurred close up, and objects
+    are small far away; per-detection precision peaks at 2-4.5 m)."""
+
+    GATE = (1.2, 4.5)
+
+    def __init__(self, model_id="IDEA-Research/grounding-dino-tiny", box_thr=0.35):
+        from autonav.perception.detector import GroundingDinoDetector
+
+        self.det = GroundingDinoDetector(model_id=model_id, box_thr=box_thr)
+
+    def detect(self, rgb, depth, T, K):
+        return [d for d in super().detect(rgb, depth, T, K) if self.GATE[0] <= d["dist"] <= self.GATE[1]]
+
+
+class BasePipeline(GatedPipeline):
+    """Grounding DINO base instead of tiny (+ gating)."""
+
+    def __init__(self):
+        super().__init__(model_id="IDEA-Research/grounding-dino-base", box_thr=0.35)
+
+
+class SamPipeline(BasePipeline):
+    """Grounding DINO base boxes -> SAM2.1 masks -> 3D points of the mask only (no background bleed from the box)."""
+
+    def __init__(self):
+        super().__init__()
+        import torch
+        from transformers import Sam2Model, Sam2Processor
+
+        self.torch = torch
+        self.sp = Sam2Processor.from_pretrained("facebook/sam2.1-hiera-large")
+        self.sm = Sam2Model.from_pretrained("facebook/sam2.1-hiera-large").to("cuda").eval()
+
+    def detect(self, rgb, depth, T, K):
+        dets = self.det(rgb)
+        if not dets:
+            return []
+        torch = self.torch
+        boxes = [[list(map(float, d["box"])) for d in dets]]
+        with torch.inference_mode():
+            inp = self.sp(images=rgb, input_boxes=boxes, return_tensors="pt").to("cuda")
+            out = self.sm(**inp, multimask_output=False)
+            masks = self.sp.post_process_masks(out.pred_masks.cpu(), inp["original_sizes"])[0][:, 0].numpy() > 0
+        res = []
+        h, w = depth.shape
+        for d, m in zip(dets, masks):
+            vv, uu = np.nonzero(m)
+            if len(vv) < 30:
+                continue
+            sel = np.random.default_rng(0).choice(len(vv), min(3000, len(vv)), replace=False)
+            vv, uu = vv[sel], uu[sel]
+            z = depth[vv, uu]
+            ok = np.isfinite(z) & (z > 0.1) & (z < 8.0)
+            if ok.sum() < 20:
+                continue
+            z, vv, uu = z[ok], vv[ok], uu[ok]
+            zm = np.median(z)
+            keep = np.abs(z - zm) < max(0.5, 0.3 * zm)  # drop mask pixels on the wall behind (mask edges)
+            z, vv, uu = z[keep], vv[keep], uu[keep]
+            if len(z) < 20:
+                continue
+            x = (uu - K[0, 2]) / K[0, 0] * z
+            y = (vv - K[1, 2]) / K[1, 1] * z
+            Pw = (T @ np.stack([x, y, z, np.ones_like(z)]))[:3].T
+            lo, hi = np.percentile(Pw, 3, axis=0), np.percentile(Pw, 97, axis=0)
+            dist = float(np.median(z))
+            if not (self.GATE[0] <= dist <= self.GATE[1]):
+                continue
+            res.append(dict(cls=d["cls"], score=d["score"], box=d["box"], center=(lo + hi) / 2,
+                            extent=np.maximum(hi - lo, 0.05), dist=dist, front_frac=1.0, points=Pw))
+        return res
+
+
+PIPELINES = {"m2": M2Pipeline, "m2_gate": GatedPipeline, "gdb_gate": BasePipeline, "gdb_sam_gate": SamPipeline}
+
+
+class VoxelFusion:
+    """mask-level multi-view fusion: every detection's 3D mask points vote (score) for their class in VOX-sized voxels,
+    counted once per frame; objects = 26-connected components of voxels whose winning class was seen in >= MIN_FRAMES
+    frames, with >= MIN_VOX voxels."""
+
+    VOX, MIN_FRAMES, MIN_VOX = 0.10, 2, 4
+
+    def __init__(self):
+        self.votes = defaultdict(lambda: defaultdict(float))  # voxel -> cls -> score sum
+        self.frames = defaultdict(lambda: defaultdict(set))  # voxel -> cls -> frame ids
+
+    def add(self, det, frame):
+        if "points" not in det:
+            return
+        for v in {tuple(k) for k in np.floor(det["points"] / self.VOX).astype(int)}:
+            self.votes[v][det["cls"]] += det["score"]
+            self.frames[v][det["cls"]].add(frame)
+
+    def objects(self):
+        from scipy.ndimage import label
+
+        by_cls = defaultdict(list)
+        for v, cv in self.votes.items():
+            c = max(cv, key=cv.get)
+            if len(self.frames[v][c]) >= self.MIN_FRAMES:
+                by_cls[c].append(v)
+        out, oid = [], 0
+        for c, vs in by_cls.items():
+            V = np.array(vs)
+            lo = V.min(0)
+            G = np.zeros(V.max(0) - lo + 1, bool)
+            G[tuple((V - lo).T)] = True
+            lab, n = label(G, structure=np.ones((3, 3, 3)))
+            for k in range(1, n + 1):
+                idx = np.argwhere(lab == k)
+                if len(idx) < self.MIN_VOX:
+                    continue
+                P = (idx + lo + 0.5) * self.VOX
+                out.append(dict(id=oid, class_votes={c: float(len(idx))}, center=P.mean(0).tolist(),
+                                extent=(P.max(0) - P.min(0) + self.VOX).tolist(), state="CONFIRMED"))
+                oid += 1
+        return out
 
 
 def nearest_gt(det, gt, thr=1.0):
@@ -78,11 +196,13 @@ def main():
     ap.add_argument("--labels", required=True)
     ap.add_argument("--pipeline", default="m2", choices=sorted(PIPELINES))
     ap.add_argument("--stride", type=int, default=1)
+    ap.add_argument("--fusion", default="m2", choices=["m2", "voxel"], help="SemanticMap3D (M2) or voxel fusion")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
     pipe = PIPELINES[a.pipeline]()
     mem = SemanticMap3D()
+    vox = VoxelFusion() if a.fusion == "voxel" else None
     gt = load_gt(a.labels)
     kf_log, dets_log, t_det = [], [], []
     K0 = None
@@ -95,6 +215,8 @@ def main():
             fwd = T[:3, 2]
             cam_pose = (T[0, 3], T[1, 3], T[2, 3], float(np.arctan2(fwd[1], fwd[0])))
             for d in dets:
+                if vox is not None:
+                    vox.add(d, r["name"])
                 mem.add_detection(d["cls"], d["score"], d["center"], d["extent"], cam_pose, now=r["t"])
                 m = nearest_gt(d, gt)
                 dets_log.append(dict(cls=d["cls"], score=round(d["score"], 3), dist=round(d["dist"], 2),
@@ -103,6 +225,8 @@ def main():
             kf_log.append(dict(t=r["t"], T=T.tolist(),
                                depth_ds=np.nan_to_num(depth[::8, ::8], nan=-1).round(2).tolist()))
     mem.save(a.out + "_memory.json")
+    if vox is not None:  # evaluate the voxel-fused objects instead
+        json.dump(dict(next_id=0, landmarks=vox.objects()), open(a.out + "_memory.json", "w"))
     json.dump(dict(K=K0.tolist() if K0 is not None else None, keyframes=kf_log), open(a.out + "_keyframes.json", "w"))
     rows, summary, preds, gtv = evaluate(a.out + "_memory.json", a.labels, a.out + "_keyframes.json")
     # per-detection precision vs. distance
@@ -112,7 +236,7 @@ def main():
             if lo <= d["dist"] < hi:
                 by[(lo, hi)][0] += 1
                 by[(lo, hi)][1] += d["tp"]
-    lines = [f"pipeline {a.pipeline}: {len(kf_log)} keyframes, {len(dets_log)} detections, "
+    lines = [f"pipeline {a.pipeline} fusion {a.fusion}: {len(kf_log)} keyframes, {len(dets_log)} detections, "
              f"{np.mean(t_det) * 1000:.0f} ms/frame",
              f"memory (confirmed): P@1.0 {summary.get('prec@1.0')}, R@1.0 {summary.get('rec@1.0')}, "
              f"R_seen@1.0 {summary.get('rec_seen@1.0')}, P@box {summary.get('prec@box')}, "
