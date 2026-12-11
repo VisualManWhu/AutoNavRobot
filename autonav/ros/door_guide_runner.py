@@ -29,13 +29,14 @@ from geometry_msgs.msg import Twist
 from nav_msgs.msg import Path
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
-from sensor_msgs.msg import CameraInfo, Image, LaserScan
+from sensor_msgs.msg import CameraInfo, Image, LaserScan, PointCloud2
 from std_msgs.msg import String
 
 from autonav.nav.passage import HitGrid, PassageMemory, detect_on_path, refine
 from autonav.ros.pointnav_runner import PointNavRunner
 
 BODY_W = 0.38
+BODY_H = 0.42  # the dog's height incl. the head-mounted L1: geometry above it is passed under
 
 
 def wrap(a):
@@ -78,7 +79,9 @@ class DoorGuideRunner(PointNavRunner):
         from lifecycle_msgs.srv import ChangeState
         self.cm_lc = self.create_client(ChangeState, "/collision_monitor/change_state")
         self.create_subscription(LaserScan, "/scan", self.on_scan, qos_profile_sensor_data)
-        self.create_subscription(LaserScan, "/scan_l1", self.on_scan_l1_hits, qos_profile_sensor_data)
+        # L1 3D points filtered to the body-height band (0.05-BODY_H): /scan_l1 is flattened up to 0.5 m and would count
+        # overhangs the 0.4 m tall dog passes under (door 67 channel: an object at 0.45 m)
+        self.create_subscription(PointCloud2, "/lidar/points", self.on_points, qos_profile_sensor_data)
         self.create_subscription(CameraInfo, "/camera/camera_info", self.on_info, qos_profile_sensor_data)
         self.create_subscription(Image, "/camera/depth/image_raw", self.on_depth, qos_profile_sensor_data)
         self.create_subscription(Path, "/plan", self.on_plan_xy, 10)
@@ -118,6 +121,21 @@ class DoorGuideRunner(PointNavRunner):
     def on_scan_l1_hits(self, m):
         self.add_scan(m, "base_footprint")
 
+    def on_points(self, m):
+        if not hasattr(self, "_pc_n"):
+            self._pc_n = 0
+        self._pc_n += 1
+        if self._pc_n % 2:
+            return
+        t = self.lookup(m.header.frame_id or "lidar_link")
+        if t is None or m.point_step != 12:
+            return
+        P = np.frombuffer(m.data, np.float32).reshape(-1, 3).astype(float)
+        R, tr = tf_matrix(t)
+        W = P @ R.T + tr
+        band = (W[:, 2] > 0.05) & (W[:, 2] < BODY_H) & (np.linalg.norm(W[:, :2] - tr[:2], axis=1) < 4.0)
+        self.grid.add(W[band, :2])
+
     def on_info(self, m):
         self.K = np.array(m.k, float).reshape(3, 3)
 
@@ -136,7 +154,7 @@ class DoorGuideRunner(PointNavRunner):
         y = (v[ok] - self.K[1, 2]) * z / self.K[1, 1]
         R, tr = tf_matrix(t)
         P = np.stack([x, y, z], 1) @ R.T + tr
-        band = (P[:, 2] > 0.05) & (P[:, 2] < 0.5)
+        band = (P[:, 2] > 0.05) & (P[:, 2] < BODY_H)
         self.grid.add(P[band, :2])
 
     def on_rgb_doors(self, m):
@@ -318,6 +336,7 @@ class DoorGuideRunner(PointNavRunner):
         self.last_door_t = self.now()
         if d.width < BODY_W + 0.06:
             self.event("impassable", d)
+            self.attempts[id(mem)] = 99  # do not re-trigger (and abort Nav2) on it again this episode
             return
         self.event("detected", d, n_seen=mem.n_seen, rgb_door_hits=self.rgb_support(d))
         self.guiding = True
@@ -327,6 +346,7 @@ class DoorGuideRunner(PointNavRunner):
             self.log_state("passage_approach")
             ok = super().go(float(pre[0]), float(pre[1]), yaw_n, min(20.0, max(5.0, t_end - self.now())), attempts=1)
             if not ok:
+                self.attempts[id(mem)] = self.attempts.get(id(mem), 0) + 1  # an approach failure costs double
                 self.event("approach_failed", d)
                 return
             # fine alignment: yaw first, then sidestep (commands with a minimum magnitude - the walking policy

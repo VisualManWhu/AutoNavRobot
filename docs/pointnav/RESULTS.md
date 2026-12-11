@@ -1,5 +1,10 @@
 # Point-goal navigation benchmark (GT pose + GT map)
 
+> **2026-12-11: simulator collision switched to exact triangle meshes** (decision by the user). The dataset's
+> convexDecomposition colliders closed parts of door openings that the ray-cast sensors see as free (door walk test,
+> `ablation/door_walk_test.txt`). All results below this note used convexDecomposition and are kept as history only;
+> the exact-collision reruns are in "Exact-collision baselines" at the end.
+
 Setup: Go2 indoor v2 policy, Nav2 (RPP + collision_monitor + watchdog recovery) on the GT static map
 (InteriorGS occupancy corrected with the collision mesh: floorless cells and missed walls -> occupied; map_server,
 no SLAM), live /scan + /scan_l1 in the costmaps, GT localization. No rescue teleports (stuck = failure), pose reset
