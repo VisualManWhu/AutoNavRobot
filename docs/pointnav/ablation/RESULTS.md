@@ -8,6 +8,8 @@
 | C | RPP lookahead 0.4 / min 0.25, rotate_to_heading 0.3 rad, stop zone front/rear 0.37 | 5/7 | 3/7 | 1/7 | **9/21** | 0.35 | 6 | 80 | 0 |
 | D | GT map with door openings widened to the collision mesh (door 67: 0.40 -> 0.60 m) | 6/7 | 3/7 | 1/7 | **10/21** | 0.42 | 4 | 84 | 0 |
 | X | scene physics with exact triangle collision instead of convexDecomposition | 6/7 | 3/7 | 1/7 | **10/21** | 0.41 | 5 | 90 | 0 |
+| G9 | X + passage skill (perceive opening, align, straight through at 0.45 m/s) | 6/7 | 1/7 | 0/7 | **7/21** | 0.30 | 1 | 68 | 1 |
+| M | step 2 nav memory map (prior + live L1/scan/depth + experience layer), v1 | 6/7 | 2/7 | 1/7 | **9/21** | 0.38 | 1 | 86 | 0 |
 
 Diagnostics (`diag_840873_*.txt`, from the runs' logs): in every config most stuck events are at door 67
 (baseline 76/110); the dog meets it at a median ~40 deg to the passage direction while tracking the Nav2 plan within
@@ -18,6 +20,17 @@ wide channel; the approach is a sharp turn from a narrow room.
 Passage skill (perceive the opening from L1 / scan / depth, align on the midline, go straight): perception works
 (door 67 detected as 0.57-0.62 m wide, centre stable to a few cm, RGB "door" hits agree); alignment reaches 1-2 cm /
 1-2 deg after fixing command dead zones (the walking policy ignores |v| < ~0.15-0.2 m/s) - but in all smoke tests the
-dog stalls or falls once its front is ~0.3 m into the channel, with the collision_monitor quiet. Next: a direct
-physical test (teleport aligned in front of door 67, walk straight, no Nav2) to separate locomotion / collision
-geometry from navigation.
+dog stalls or falls once its front is ~0.3 m into the channel, with the collision_monitor quiet. 
+
+**Physical door walk test** (`door_walk_test.txt`; teleported onto the midline in front of the door, constant straight
+command, no Nav2): with the dataset's convexDecomposition colliders the dog falls at the door 67 line (tilt 97 deg at
+0.3 m/s, 33 deg at 0.5 m/s, flips in reverse; even the 0.68 m door 61 blocks it); with exact triangle colliders it walks
+through door 67 at 0.5 m/s upright, and door 61 at 0.3 m/s. => the convex hulls of the door objects close part of the
+opening that the ray-cast sensors (exact triangles) see as free: a simulator artefact.
+The walking policy also barely moves at <= 0.2 m/s commands (~0.03 m/s) and ignores lateral commands < ~0.2 m/s.
+
+G9 issues: the passage detector also counts geometry 0.45-0.5 m above the floor (an overhanging object in the channel
+behind door 67, which the 0.4 m tall dog passes under) -> the channel is measured 0.42 m and declared impassable 22x;
+repeated approach failures at a 0.62 m furniture gap cost time. Passes that were attempted mostly worked (5 passed,
+4 stuck). M v1 cleared furniture interiors (rays under tables, sparse L1 band) -> fixed by locking prior obstacle
+interiors (M2).

@@ -1,0 +1,21 @@
+scene 840873_G9_guided_exactcol: 21 episodes
+   bin   n  success   SPL time(s, succ) falls recov
+   2-4   7   6/7     0.77          19.6     0     5
+   4-8   7   1/7     0.12          60.7     1    22
+    >8   7   0/7     0.00           nan     0    41
+   all  21   7/21    0.30          25.5     1    68
+failures:
+  ep  6 (2-4 m): stuck near decorative painting (1.1 m from goal)
+  ep  7 (4-8 m): stuck near wardrobe (2.4 m from goal)
+  ep  9 (4-8 m): stuck near carpet (3.8 m from goal)
+  ep 10 (4-8 m): timeout (slow / oscillating progress) near decorative painting (2.3 m from goal)
+  ep 11 (4-8 m): stuck near door (1.9 m from goal)
+  ep 12 (4-8 m): fell (and stayed stuck after the recovery stand) near door (1.8 m from goal)
+  ep 13 (4-8 m): stuck near bed (0.3 m from goal)
+  ep 14 (>8 m): timeout (slow / oscillating progress) near wardrobe (6.4 m from goal)
+  ep 15 (>8 m): timeout (slow / oscillating progress) near decorative painting (1.9 m from goal)
+  ep 16 (>8 m): timeout (slow / oscillating progress) near decorative painting (4.5 m from goal)
+  ep 17 (>8 m): timeout (slow / oscillating progress) near Multi person sofa (2.9 m from goal)
+  ep 18 (>8 m): timeout (slow / oscillating progress) near wardrobe (5.3 m from goal)
+  ep 19 (>8 m): stuck near door (4.3 m from goal)
+  ep 20 (>8 m): timeout (slow / oscillating progress) near decorative painting (2.7 m from goal)
