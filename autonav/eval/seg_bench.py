@@ -132,7 +132,46 @@ class SamPipeline(BasePipeline):
         return res
 
 
-PIPELINES = {"m2": M2Pipeline, "m2_gate": GatedPipeline, "gdb_gate": BasePipeline, "gdb_sam_gate": SamPipeline}
+class SplitPromptDetector:
+    """Grounding DINO with the class phrases split into short prompts (long prompts dilute the text attention ->
+    lower recall), run once per group; results merged with class-wise NMS."""
+
+    GROUPS = [["chair", "stool", "armchair", "sofa", "bed"],
+              ["table", "dining table", "coffee table", "desk", "nightstand", "cabinet", "wardrobe", "cupboard",
+               "dresser", "bookshelf"],
+              ["television", "potted plant", "lamp", "toilet", "refrigerator", "washing machine"]]
+
+    def __init__(self, model_id, box_thr):
+        from autonav.perception.detector import GroundingDinoDetector
+
+        self.dets = []
+        for g in self.GROUPS:
+            d = GroundingDinoDetector(model_id=model_id, box_thr=box_thr) if not self.dets else None
+            if d is None:  # share the model, only the prompt differs
+                d = object.__new__(type(self.dets[0]))
+                d.__dict__.update(self.dets[0].__dict__)
+            d.phrases = sorted(g, key=len, reverse=True)
+            d.prompt = ". ".join(d.phrases) + "."
+            self.dets.append(d)
+
+    def __call__(self, rgb):
+        from autonav.perception.detector import _class_nms
+
+        out = []
+        for d in self.dets:
+            out += d(rgb)
+        return _class_nms(out)
+
+
+class SamLowThrSplit(SamPipeline):
+    """base + SAM2 + gating, box threshold 0.25 and split prompts (recall)."""
+
+    def __init__(self):
+        super().__init__()
+        self.det = SplitPromptDetector("IDEA-Research/grounding-dino-base", 0.25)
+
+
+PIPELINES = {"gdb_sam_split": SamLowThrSplit, "m2": M2Pipeline, "m2_gate": GatedPipeline, "gdb_gate": BasePipeline, "gdb_sam_gate": SamPipeline}
 
 
 class VoxelFusion:
