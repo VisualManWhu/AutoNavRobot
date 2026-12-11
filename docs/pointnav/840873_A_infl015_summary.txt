@@ -1,0 +1,22 @@
+scene 840873_A_infl015: 21 episodes
+   bin   n  success   SPL time(s, succ) falls recov
+   2-4   7   4/7     0.50          21.9     0    14
+   4-8   7   2/7     0.25          50.3     3    31
+    >8   7   0/7     0.00           nan     0    57
+   all  21   6/21    0.25          31.3     3   102
+failures:
+  ep  0 (2-4 m): stuck near dining table (1.8 m from goal)
+  ep  2 (2-4 m): timeout (slow / oscillating progress) near dining table (1.5 m from goal)
+  ep  6 (2-4 m): timeout (slow / oscillating progress) near door (2.1 m from goal)
+  ep  8 (4-8 m): fell (and stayed stuck after the recovery stand) near curtain (5.0 m from goal)
+  ep  9 (4-8 m): stuck near door (2.3 m from goal)
+  ep 10 (4-8 m): stuck near decorative painting (2.6 m from goal)
+  ep 11 (4-8 m): timeout (slow / oscillating progress) near curtain (4.5 m from goal)
+  ep 12 (4-8 m): stuck near wardrobe (2.0 m from goal)
+  ep 14 (>8 m): stuck near door (5.4 m from goal)
+  ep 15 (>8 m): timeout (slow / oscillating progress) near dining table (4.7 m from goal)
+  ep 16 (>8 m): stuck near dining table (6.1 m from goal)
+  ep 17 (>8 m): stuck near TV cabinet (3.7 m from goal)
+  ep 18 (>8 m): stuck near decorative painting (4.9 m from goal)
+  ep 19 (>8 m): stuck near door (4.2 m from goal)
+  ep 20 (>8 m): timeout (slow / oscillating progress) near door (3.0 m from goal)

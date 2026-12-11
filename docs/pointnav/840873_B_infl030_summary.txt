@@ -1,0 +1,19 @@
+scene 840873_B_infl030: 21 episodes
+   bin   n  success   SPL time(s, succ) falls recov
+   2-4   7   6/7     0.79          17.2     3     6
+   4-8   7   3/7     0.39          34.7     4    24
+    >8   7   0/7     0.00           nan     8    69
+   all  21   9/21    0.39          23.0    15    99
+failures:
+  ep  6 (2-4 m): fell (and stayed stuck after the recovery stand) near door (1.6 m from goal)
+  ep  9 (4-8 m): stuck near door (2.3 m from goal)
+  ep 10 (4-8 m): fell (and stayed stuck after the recovery stand) near decorative painting (2.4 m from goal)
+  ep 11 (4-8 m): fell (and stayed stuck after the recovery stand) near door (1.5 m from goal)
+  ep 12 (4-8 m): stuck near door (1.3 m from goal)
+  ep 14 (>8 m): fell (and stayed stuck after the recovery stand) near door (5.5 m from goal)
+  ep 15 (>8 m): stuck near decorative painting (1.9 m from goal)
+  ep 16 (>8 m): fell (and stayed stuck after the recovery stand) near decorative painting (4.2 m from goal)
+  ep 17 (>8 m): fell (and stayed stuck after the recovery stand) near curtain (0.9 m from goal)
+  ep 18 (>8 m): fell (and stayed stuck after the recovery stand) near decorative painting (5.0 m from goal)
+  ep 19 (>8 m): stuck near door (4.0 m from goal)
+  ep 20 (>8 m): planner failure (no global plan)

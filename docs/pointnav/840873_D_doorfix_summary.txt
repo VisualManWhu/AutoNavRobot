@@ -1,0 +1,18 @@
+scene 840873_D_doorfix: 21 episodes
+   bin   n  success   SPL time(s, succ) falls recov
+   2-4   7   6/7     0.77          18.0     0     6
+   4-8   7   3/7     0.36          36.2     1    24
+    >8   7   1/7     0.12          74.2     3    54
+   all  21  10/21    0.42          29.1     4    84
+failures:
+  ep  6 (2-4 m): stuck near door (2.1 m from goal)
+  ep  9 (4-8 m): stuck near door (2.3 m from goal)
+  ep 10 (4-8 m): stuck near decorative painting (2.8 m from goal)
+  ep 11 (4-8 m): stuck near door (1.5 m from goal)
+  ep 12 (4-8 m): stuck near door (1.7 m from goal)
+  ep 14 (>8 m): stuck near door (5.6 m from goal)
+  ep 15 (>8 m): stuck near decorative painting (2.5 m from goal)
+  ep 16 (>8 m): stuck near decorative painting (4.5 m from goal)
+  ep 18 (>8 m): fell (and stayed stuck after the recovery stand) near decorative painting (4.9 m from goal)
+  ep 19 (>8 m): stuck near door (4.0 m from goal)
+  ep 20 (>8 m): fell (and stayed stuck after the recovery stand) near decorative painting (1.8 m from goal)

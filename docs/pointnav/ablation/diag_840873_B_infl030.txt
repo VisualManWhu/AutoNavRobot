@@ -1,0 +1,10 @@
+run outputs/pointnav/840873_B_infl030: 111 stuck events (watchdog recoveries + failed-episode end poses)
+stopping layer: contact 88, slow/oscillating 11, fall 8, collision_monitor 4
+events within 1.2 m of a door: 88/111
+  door  leaf  w_map w_mesh events  fail_eps |mid_off| head_err plan_dev foot_clr  layers
+    67  0.90   0.42   0.57     75        10      0.13       36     0.10   -0.025  contact 69, fall 4, collision_monitor 2
+    61  0.90   0.43   0.68      4         2      0.51       32     0.02   -0.025  contact 3, slow/oscillating 1
+    69  2.10   0.00   0.00      4         1      0.29       80     0.12   -0.025  contact 4
+    65  0.88   0.52   0.68      3         1      0.78       21     0.02    0.025  contact 3
+    64  0.90   0.38   0.68      2         0      0.69       43     0.01    0.000  collision_monitor 1, contact 1
+(leaf = labelled door width; w_map / w_mesh = clear width at the door in occupancy.png (what the planner sees) / in the collision mesh (physical); mid_off = offset from door midline; head_err = heading vs passage direction [deg]; plan_dev = distance to Nav2 global plan; foot_clr = footprint clearance to collision-mesh geometry [m]; medians over events)
