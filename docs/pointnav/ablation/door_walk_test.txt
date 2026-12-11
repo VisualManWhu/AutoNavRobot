@@ -1,0 +1,12 @@
+door walk: start (-1.96,0.45) vx=0.3: end {'x': -2.219, 'y': -0.449, 'yaw': -1.298, 'z': 0.184, 'tilt_deg': 97.5, 't': 10.1}; max tilt 97.5
+door walk: start (-1.96,0.45) vx=0.2: end {'x': -1.821, 'y': 0.122, 'yaw': -1.293, 'z': 0.298, 'tilt_deg': 0.6, 't': 10.0}; max tilt 2.1
+door walk: start (-1.96,0.45) vx=0.5: end {'x': -1.861, 'y': -0.426, 'yaw': -2.175, 'z': 0.193, 'tilt_deg': 32.9, 't': 10.06}; max tilt 36.7
+door walk: start (-1.93,-1.45) vx=0.3: end {'x': -1.901, 'y': -1.088, 'yaw': 2.261, 'z': 0.308, 'tilt_deg': 2.8, 't': 10.08}; max tilt 179.2
+door walk: start (-0.84,0.45) vx=0.3: end {'x': -0.828, 'y': -0.325, 'yaw': -1.502, 'z': 0.26, 'tilt_deg': 7.8, 't': 10.02}; max tilt 13.7
+door walk: start (-1.96,0.45) vx=0.3: end {'x': -1.845, 'y': -0.725, 'yaw': -1.326, 'z': 0.275, 'tilt_deg': 1.8, 't': 10.04}; max tilt 2.0
+door walk: start (-1.96,0.45) vx=0.2: end {'x': -1.813, 'y': 0.068, 'yaw': -1.282, 'z': 0.306, 'tilt_deg': 0.7, 't': 10.0}; max tilt 2.1
+door walk: start (-1.96,0.45) vx=0.5: end {'x': -1.982, 'y': -1.425, 'yaw': -1.546, 'z': 0.305, 'tilt_deg': 2.0, 't': 10.06}; max tilt 2.0
+door walk: start (-1.93,-1.45) vx=0.3: end {'x': -1.765, 'y': -1.191, 'yaw': 2.863, 'z': 0.299, 'tilt_deg': 1.1, 't': 10.08}; max tilt 17.8
+door walk: start (-0.84,0.45) vx=0.3: end {'x': -0.686, 'y': -1.381, 'yaw': -1.349, 'z': 0.309, 'tilt_deg': 1.5, 't': 10.0}; max tilt 1.9
+
+[exited with code 0]

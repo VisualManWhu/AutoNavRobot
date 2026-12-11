@@ -366,7 +366,7 @@ class DoorGuideRunner(PointNavRunner):
                 # in the opening: heading correction only; sidestep only if clearly off the midline
                 vy = -dz(1.5 * e_lat, 0.15, 0.2) if (abs(e_lat) > 0.08 or (to_entry < -0.35 and abs(e_lat) > 0.04)) else 0.0
                 wz = dz(2.0 * e_yaw, 0.25, 0.5) if abs(e_yaw) > 0.035 else 0.0
-                v = 0.25 * d.n + vy * d.u
+                v = 0.45 * d.n + vy * d.u  # the walking policy barely moves at <= 0.2 m/s (door walk test)
                 self.send(v[0], v[1], wz, p[2])
                 self.wait_s(0.1)
                 if prog[0] is None or math.dist(prog[0], p[:2]) > 0.05:
