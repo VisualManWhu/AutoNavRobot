@@ -10,6 +10,7 @@
 | X | scene physics with exact triangle collision instead of convexDecomposition | 6/7 | 3/7 | 1/7 | **10/21** | 0.41 | 5 | 90 | 0 |
 | G9 | X + passage skill (perceive opening, align, straight through at 0.45 m/s) | 6/7 | 1/7 | 0/7 | **7/21** | 0.30 | 1 | 68 | 1 |
 | M | step 2 nav memory map (prior + live L1/scan/depth + experience layer), v1 | 6/7 | 2/7 | 1/7 | **9/21** | 0.38 | 1 | 86 | 0 |
+| M2 | nav memory map v2 (prior obstacle interiors locked, boundaries refined live) | 6/7 | 3/7 | 1/7 | **10/21** | 0.43 | 0 | 84 | 0 |
 
 Diagnostics (`diag_840873_*.txt`, from the runs' logs): in every config most stuck events are at door 67
 (baseline 76/110); the dog meets it at a median ~40 deg to the passage direction while tracking the Nav2 plan within
