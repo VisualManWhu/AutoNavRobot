@@ -27,6 +27,7 @@ L_HIT, L_MISS = 0.9, 0.4
 L_MIN, L_MAX = -3.0, 3.5
 L_OCC, L_FREE = 0.7, -0.7
 CLEAR_PASSES = 2
+LOCK_M = 0.15
 DANGER_COST, NEAR_COST = 95, 50
 
 
@@ -40,6 +41,15 @@ class NavMemoryMap:
         self.L[g == 0] = L_PRIOR_OCC
         self.L[g == 255] = L_PRIOR_FREE
         self.prior = self.L.copy()
+        # trust the prior's gross structure, let the sensors refine its boundaries: prior-occupied cells farther than
+        # LOCK_M from prior free space (furniture / wall interiors, which rays passing under tables or a sparse L1 band
+        # would otherwise clear) stay occupied; boundary cells (e.g. door jambs drawn too wide) can be corrected
+        free0 = g == 255
+        near = free0.copy()
+        for _ in range(int(round(LOCK_M / res))):
+            p = np.pad(near, 1)
+            near = near | p[:-2, 1:-1] | p[2:, 1:-1] | p[1:-1, :-2] | p[1:-1, 2:] | p[:-2, :-2] | p[:-2, 2:] | p[2:, :-2] | p[2:, 2:]
+        self.locked = (g == 0) & ~near
         self.seen = np.full(g.shape, -1.0, np.float32)  # last observation time (sim s), -1 never
         # experience lattice
         self.sp = spacing
@@ -103,6 +113,7 @@ class NavMemoryMap:
             self.L.flat[flat] += L_HIT
             self.seen.flat[flat] = t
         np.clip(self.L, L_MIN, L_MAX, out=self.L)
+        self.L[self.locked] = np.maximum(self.L[self.locked], L_PRIOR_OCC)
 
     def mark_body(self, x, y, radius=0.15):
         """the body has been here: free."""
