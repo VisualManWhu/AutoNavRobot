@@ -24,7 +24,7 @@ from PIL import Image
 from autonav.semantic_nav.instruction import parse_instruction
 from autonav.semantic_nav.tasks import footprint_dist
 
-REACH, FACE_DEG = 1.0, 45.0
+REACH, FACE_DEG, NEAR = 1.0, 45.0, 0.3
 
 
 def los(gmap, meta, p, lm):
@@ -35,7 +35,9 @@ def los(gmap, meta, p, lm):
     n = max(2, int(math.hypot(qx - p[0], qy - p[1]) / (s / 2)))
     for t in np.linspace(0.15, 1.0, n):
         x, y = p[0] + (qx - p[0]) * t, p[1] + (qy - p[1]) * t
-        if lm["lo"][0] - 0.05 <= x <= lm["hi"][0] + 0.05 and lm["lo"][1] - 0.05 <= y <= lm["hi"][1] + 0.05:
+        # the map draws the object itself (and its inflation in the drawing) a bit larger than the label box:
+        # occupied cells within NEAR m of the target box belong to the target, not to something in between
+        if lm["lo"][0] - NEAR <= x <= lm["hi"][0] + NEAR and lm["lo"][1] - NEAR <= y <= lm["hi"][1] + NEAR:
             break
         r, c = int((-y - mn[1]) / s), int((x + mx[0]) / s)
         if 0 <= r < gmap.shape[0] and 0 <= c < gmap.shape[1] and gmap[r, c] == 0:

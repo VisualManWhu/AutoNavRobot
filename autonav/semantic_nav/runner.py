@@ -59,7 +59,7 @@ class SemNavRunner(PointNavRunner):
         ang = math.atan2(p[1] - cy, p[0] - cx)
         half = 0.5 * max(lm["extent"][0], lm["extent"][1])
         for dang in (0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.4, -2.4, math.pi):
-            for standoff in (0.6, 0.8, 0.45):
+            for standoff in (0.45, 0.6, 0.8):
                 r = half + standoff
                 g = self.safe_goal(cx + r * math.cos(ang + dang), cy + r * math.sin(ang + dang), p, radius=0.2, max_cost=50)
                 if g is None:
