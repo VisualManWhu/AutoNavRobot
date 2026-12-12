@@ -171,7 +171,110 @@ class SamLowThrSplit(SamPipeline):
         self.det = SplitPromptDetector("IDEA-Research/grounding-dino-base", 0.25)
 
 
-PIPELINES = {"gdb_sam_split": SamLowThrSplit, "m2": M2Pipeline, "m2_gate": GatedPipeline, "gdb_gate": BasePipeline, "gdb_sam_gate": SamPipeline}
+class ClipVerifier:
+    """re-score a detection crop with CLIP against all classes + common distractors (walls, doors, paintings ...):
+    keep it only if its own class wins (precision on top of the high-recall detector)."""
+
+    DISTRACT = ["a wall", "a door", "a floor", "a window", "a painting on the wall", "a curtain", "a mirror",
+                "a ceiling", "a rug", "a picture frame"]
+    NAMES = {"chair": "a chair", "table": "a table", "sofa": "a sofa", "bed": "a bed", "cabinet": "a cabinet",
+             "tv": "a television", "plant": "a potted plant", "lamp": "a lamp", "toilet": "a toilet",
+             "refrigerator": "a refrigerator", "washing_machine": "a washing machine"}
+
+    def __init__(self, model_id="openai/clip-vit-large-patch14"):
+        import torch
+        from transformers import CLIPModel, CLIPProcessor
+
+        self.torch = torch
+        self.proc = CLIPProcessor.from_pretrained(model_id)
+        self.model = CLIPModel.from_pretrained(model_id).to("cuda").eval()
+        self.classes = list(self.NAMES)
+        texts = [f"a photo of {self.NAMES[c]}" for c in self.classes] + [f"a photo of {d}" for d in self.DISTRACT]
+        with torch.inference_mode():
+            ti = self.proc(text=texts, return_tensors="pt", padding=True).to("cuda")
+            te = self.model.get_text_features(**ti)
+            self.te = te / te.norm(dim=-1, keepdim=True)
+
+    def keep(self, rgb, dets, pad=0.15):
+        if not dets:
+            return []
+        from PIL import Image as PImage
+        h, w = rgb.shape[:2]
+        crops = []
+        for d in dets:
+            x0, y0, x1, y1 = d["box"]
+            bw, bh = x1 - x0, y1 - y0
+            crops.append(PImage.fromarray(rgb[int(max(0, y0 - pad * bh)):int(min(h, y1 + pad * bh)),
+                                              int(max(0, x0 - pad * bw)):int(min(w, x1 + pad * bw))]))
+        with self.torch.inference_mode():
+            ii = self.proc(images=crops, return_tensors="pt").to("cuda")
+            ie = self.model.get_image_features(**ii)
+            ie = ie / ie.norm(dim=-1, keepdim=True)
+            pr = (100.0 * ie @ self.te.T).softmax(-1).cpu().numpy()
+        out = []
+        for d, p in zip(dets, pr):
+            k = self.classes.index(d["cls"]) if d["cls"] in self.classes else None
+            if k is not None and int(np.argmax(p)) == k:
+                d["clip_p"] = float(p[k])
+                out.append(d)
+        return out
+
+
+class SamSplitClip(SamLowThrSplit):
+    """high-recall detector (base, thr 0.25, split prompts) + CLIP verification + SAM2 masks + gating."""
+
+    def __init__(self):
+        super().__init__()
+        self.clip = ClipVerifier()
+        raw = self.det
+        self.det = lambda rgb: self.clip.keep(rgb, raw(rgb))
+        self._rgb = None
+
+
+class OwlDetector:
+    """OWLv2 open-vocabulary detector, same output format as GroundingDinoDetector."""
+
+    def __init__(self, model_id="google/owlv2-base-patch16-ensemble", thr=0.2):
+        import torch
+        from transformers import Owlv2ForObjectDetection, Owlv2Processor
+
+        from autonav.perception.detector import CLASS_PROMPTS
+
+        self.torch = torch
+        self.proc = Owlv2Processor.from_pretrained(model_id)
+        self.model = Owlv2ForObjectDetection.from_pretrained(model_id).to("cuda").eval()
+        self.phr = [(c, p) for c, ps in CLASS_PROMPTS.items() for p in ps]
+        self.thr = thr
+
+    def __call__(self, rgb):
+        from autonav.perception.detector import _class_nms
+
+        torch = self.torch
+        h, w = rgb.shape[:2]
+        with torch.inference_mode():
+            inp = self.proc(text=[[f"a photo of a {p}" for _, p in self.phr]], images=rgb, return_tensors="pt").to("cuda")
+            out = self.model(**inp)
+            S = max(h, w)  # OWLv2 pads to a square
+            res = self.proc.post_process_object_detection(out, threshold=self.thr, target_sizes=[(S, S)])[0]
+        dets = []
+        for b, s, l in zip(res["boxes"].cpu().numpy(), res["scores"].cpu().numpy(), res["labels"].cpu().numpy()):
+            x0, y0, x1, y1 = [float(v) for v in b]
+            x1, y1 = min(x1, w), min(y1, h)
+            if (x1 - x0) * (y1 - y0) > 0.85 * w * h or x1 <= x0 or y1 <= y0:
+                continue
+            dets.append(dict(cls=self.phr[int(l)][0], score=float(s), box=(x0, y0, x1, y1), phrase=self.phr[int(l)][1]))
+        return _class_nms(dets)
+
+
+class OwlSam(SamPipeline):
+    """OWLv2 + SAM2 + gating."""
+
+    def __init__(self):
+        super().__init__()
+        self.det = OwlDetector()
+
+
+PIPELINES = {"gdb_sam_split": SamLowThrSplit, "gdb_sam_split_clip": SamSplitClip, "owl_sam": OwlSam, "m2": M2Pipeline, "m2_gate": GatedPipeline, "gdb_gate": BasePipeline, "gdb_sam_gate": SamPipeline}
 
 
 class VoxelFusion:
