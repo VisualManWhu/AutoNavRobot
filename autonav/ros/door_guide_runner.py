@@ -330,6 +330,28 @@ class DoorGuideRunner(PointNavRunner):
         self.wait_s(0.3)
         return e_lat, e_yaw
 
+    def cost_at(self, x, y):
+        """global costmap value (0-100, -1 unknown) at a map point, or None."""
+        cm = self.costmap
+        if cm is None:
+            return None
+        res, ox, oy = cm.info.resolution, cm.info.origin.position.x, cm.info.origin.position.y
+        c, r = int((x - ox) / res), int((y - oy) / res)
+        if 0 <= r < cm.info.height and 0 <= c < cm.info.width:
+            return int(cm.data[r * cm.info.width + c])
+        return None
+
+    def pick_pre_pose(self, d, max_cost=60):
+        """line-up pose on the passage midline before the entry: the closest of 0.5-1.2 m whose costmap cost (and that
+        of the cells under the body's front and rear) is low enough for Nav2 to reach and stop there."""
+        for back in np.arange(0.5, 1.25, 0.1):
+            q = d.entry() - back * d.n
+            pts = [q, q + 0.3 * d.n, q - 0.3 * d.n]
+            costs = [self.cost_at(*p) for p in pts]
+            if all(c is not None and 0 <= c <= max_cost for c in costs):
+                return q
+        return None
+
     def pass_passage(self, d, t_end):
         mem = self.memory.update(d)
         self.attempts[id(mem)] = self.attempts.get(id(mem), 0) + 1
@@ -342,7 +364,11 @@ class DoorGuideRunner(PointNavRunner):
         self.guiding = True
         try:
             yaw_n = math.atan2(d.n[1], d.n[0])
-            pre = d.entry() - 0.6 * d.n
+            pre = self.pick_pre_pose(d)
+            if pre is None:  # no reachable line-up pose on the midline: leave this passage to Nav2
+                self.attempts[id(mem)] = 99
+                self.event("no_lineup_pose", d)
+                return
             self.log_state("passage_approach")
             ok = super().go(float(pre[0]), float(pre[1]), yaw_n, min(20.0, max(5.0, t_end - self.now())), attempts=1)
             if not ok:
