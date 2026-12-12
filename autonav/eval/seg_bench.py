@@ -324,6 +324,65 @@ class VoxelFusion:
         return out
 
 
+class InstanceFusion:
+    """instance-level fusion by 3D point overlap (ConceptGraphs-like): every instance keeps the VOX voxels of its mask
+    points; a detection joins the instance whose voxel set overlaps it most (overlap / smaller set >= OV_JOIN),
+    regardless of centre distance (so adjacent chairs stay apart, a bed seen from two sides joins up); instances of the
+    same class overlapping >= OV_MERGE are merged at the end. Kept: >= MIN_FRAMES frames and >= MIN_VOX voxels."""
+
+    VOX, OV_JOIN, OV_MERGE, MIN_FRAMES, MIN_VOX = 0.05, 0.25, 0.5, 2, 20
+
+    def __init__(self):
+        self.inst = []  # dict(vox=set, votes={cls: score}, frames=set)
+
+    def _ov(self, a, b):
+        return len(a & b) / max(1, min(len(a), len(b)))
+
+    def add(self, det, frame):
+        if "points" not in det or len(det["points"]) < 10:
+            return
+        V = {tuple(k) for k in np.floor(det["points"] / self.VOX).astype(int)}
+        best, bo = None, self.OV_JOIN
+        for it in self.inst:
+            o = self._ov(V, it["vox"])
+            if o >= bo:
+                best, bo = it, o
+        if best is None:
+            best = dict(vox=set(), votes=defaultdict(float), frames=set())
+            self.inst.append(best)
+        best["vox"] |= V
+        best["votes"][det["cls"]] += det["score"]
+        best["frames"].add(frame)
+
+    def objects(self):
+        changed = True
+        while changed:
+            changed = False
+            for i, a in enumerate(self.inst):
+                ca = max(a["votes"], key=a["votes"].get)
+                for b in self.inst[i + 1:]:
+                    if max(b["votes"], key=b["votes"].get) == ca and self._ov(a["vox"], b["vox"]) >= self.OV_MERGE:
+                        a["vox"] |= b["vox"]
+                        a["frames"] |= b["frames"]
+                        for k, v in b["votes"].items():
+                            a["votes"][k] += v
+                        self.inst.remove(b)
+                        changed = True
+                        break
+                if changed:
+                    break
+        out = []
+        for k, it in enumerate(self.inst):
+            if len(it["frames"]) < self.MIN_FRAMES or len(it["vox"]) < self.MIN_VOX:
+                continue
+            P = (np.array(list(it["vox"])) + 0.5) * self.VOX
+            lo, hi = np.percentile(P, 5, axis=0), np.percentile(P, 95, axis=0)
+            c = max(it["votes"], key=it["votes"].get)
+            out.append(dict(id=k, class_votes={c: float(it["votes"][c])}, center=((lo + hi) / 2).tolist(),
+                            extent=(hi - lo + self.VOX).tolist(), state="CONFIRMED"))
+        return out
+
+
 def nearest_gt(det, gt, thr=1.0):
     best = None
     for g in gt:
@@ -341,13 +400,13 @@ def main():
     ap.add_argument("--labels", required=True)
     ap.add_argument("--pipeline", default="m2", choices=sorted(PIPELINES))
     ap.add_argument("--stride", type=int, default=1)
-    ap.add_argument("--fusion", default="m2", choices=["m2", "voxel"], help="SemanticMap3D (M2) or voxel fusion")
+    ap.add_argument("--fusion", default="m2", choices=["m2", "voxel", "instance"], help="SemanticMap3D (M2) or voxel fusion")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
     pipe = PIPELINES[a.pipeline]()
     mem = SemanticMap3D()
-    vox = VoxelFusion() if a.fusion == "voxel" else None
+    vox = VoxelFusion() if a.fusion == "voxel" else (InstanceFusion() if a.fusion == "instance" else None)
     gt = load_gt(a.labels)
     kf_log, dets_log, t_det = [], [], []
     K0 = None
