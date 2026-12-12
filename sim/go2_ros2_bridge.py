@@ -58,6 +58,10 @@ parser.add_argument("--rescue", action="store_true",
                     help="eval aid: if the robot is wedged (commanded to move but no motion for 8 s), lift it 0.4 m "
                          "away from the obstacle and count it as a rescue (a human would have to free the real robot)")
 parser.add_argument("--gui", action="store_true", help="open the Isaac Sim window (needs DISPLAY in the container)")
+parser.add_argument("--l1_band_max", type=float, default=0.42,
+                    help="upper height of the L1 points flattened into /scan_l1 (m): the dog's height - geometry above "
+                         "it (an open door leaf hanging 0.45 m above the floor) is passed under and must not stop it "
+                         "(was 0.50 before 2026-12-12)")
 parser.add_argument("--cmd_timeout", type=float, default=0.5,
                     help="stop if no /cmd_vel for this many seconds (<=0: keep the last command, like keyboard teleop)")
 from isaaclab.app import AppLauncher
@@ -514,7 +518,7 @@ while simulation_app.is_running():
         # /scan_l1: the L1 points 6-50 cm above the floor (stool legs, table tops, bed edges ...) flattened into
         # a 360 deg LaserScan around base_footprint (what Nav2's costmaps use for low/overhanging obstacles)
         hw = h3[ok]
-        band = (hw[:, 2] > 0.06) & (hw[:, 2] < 0.50)
+        band = (hw[:, 2] > 0.06) & (hw[:, 2] < args.l1_band_max)
         rel2 = (hw[band, :2] - robot.data.root_pos_w[0, :2]).cpu().numpy()
         ang = np.arctan2(rel2[:, 1], rel2[:, 0]) - float(hq)
         ang = np.arctan2(np.sin(ang), np.cos(ang))

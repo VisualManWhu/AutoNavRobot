@@ -341,7 +341,7 @@ class DoorGuideRunner(PointNavRunner):
             return int(cm.data[r * cm.info.width + c])
         return None
 
-    def pick_pre_pose(self, d, max_cost=60):
+    def pick_pre_pose(self, d, max_cost=80):
         """line-up pose on the passage midline before the entry: the closest of 0.5-1.2 m whose costmap cost (and that
         of the cells under the body's front and rear) is low enough for Nav2 to reach and stop there."""
         for back in np.arange(0.5, 1.25, 0.1):
