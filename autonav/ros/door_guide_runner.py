@@ -388,7 +388,7 @@ class DoorGuideRunner(PointNavRunner):
             last_live = t0
             prog = (None, t0)
             n_realign = 0
-            while self.now() - t0 < 25.0:
+            while self.now() - t0 < 40.0:
                 p = self.pose(retries=2)
                 if p is None:
                     break
@@ -398,12 +398,12 @@ class DoorGuideRunner(PointNavRunner):
                 q = np.array(p[:2])
                 past = float((q - d.exit()) @ d.n)
                 to_entry = float((q - d.entry()) @ d.n)  # < 0: centre before the entry
-                if past > 0.4:
+                if past > 0.25:  # centre out of the narrow part: Nav2 takes over (it can turn, the straight drive cannot)
                     break
                 e_lat = float((q - d.center) @ d.u)
                 e_yaw = wrap(math.atan2(d.n[1], d.n[0]) - p[2])
                 # re-align in place only while the body is still clear of the opening (centre >= 0.35 m before it)
-                if to_entry < -0.35 and (abs(e_lat) > 0.04 or abs(e_yaw) > 0.07) and n_realign < 2:
+                if to_entry < -0.35 and (abs(e_lat) > 0.06 or abs(e_yaw) > 0.1) and n_realign < 1:
                     self.stop()
                     n_realign += 1
                     self.align(d, 8.0)
@@ -417,12 +417,12 @@ class DoorGuideRunner(PointNavRunner):
                 self.wait_s(0.1)
                 if prog[0] is None or math.dist(prog[0], p[:2]) > 0.05:
                     prog = (p[:2], self.now())
-                elif self.now() - prog[1] > 4.0:
+                elif self.now() - prog[1] > 6.0:
                     break
             self.stop()
             p = self.pose()
             past = float((np.array(p[:2]) - d.exit()) @ d.n) if p else -9
-            if past > 0.2:  # body centre well past the narrow part: Nav2 takes over
+            if past > 0.0:  # body centre out of the narrow part: Nav2 takes over
                 mem.n_passed += 1
                 self.event("passed", d, t_through=round(self.now() - t0, 1), body_stops=self.n_body_stops)
             else:
