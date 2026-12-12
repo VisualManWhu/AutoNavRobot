@@ -193,6 +193,7 @@ class ClipVerifier:
         with torch.inference_mode():
             ti = self.proc(text=texts, return_tensors="pt", padding=True).to("cuda")
             te = self.model.get_text_features(**ti)
+            te = getattr(te, "pooler_output", te)  # transformers 5 returns a model output
             self.te = te / te.norm(dim=-1, keepdim=True)
 
     def keep(self, rgb, dets, pad=0.15):
@@ -209,6 +210,7 @@ class ClipVerifier:
         with self.torch.inference_mode():
             ii = self.proc(images=crops, return_tensors="pt").to("cuda")
             ie = self.model.get_image_features(**ii)
+            ie = getattr(ie, "pooler_output", ie)
             ie = ie / ie.norm(dim=-1, keepdim=True)
             pr = (100.0 * ie @ self.te.T).softmax(-1).cpu().numpy()
         out = []
@@ -255,7 +257,8 @@ class OwlDetector:
             inp = self.proc(text=[[f"a photo of a {p}" for _, p in self.phr]], images=rgb, return_tensors="pt").to("cuda")
             out = self.model(**inp)
             S = max(h, w)  # OWLv2 pads to a square
-            res = self.proc.post_process_object_detection(out, threshold=self.thr, target_sizes=[(S, S)])[0]
+            pp = getattr(self.proc, "post_process_object_detection", None) or self.proc.post_process_grounded_object_detection
+            res = pp(out, threshold=self.thr, target_sizes=[(S, S)])[0]
         dets = []
         for b, s, l in zip(res["boxes"].cpu().numpy(), res["scores"].cpu().numpy(), res["labels"].cpu().numpy()):
             x0, y0, x1, y1 = [float(v) for v in b]
@@ -361,7 +364,11 @@ def main():
                     vox.add(d, r["name"])
                 mem.add_detection(d["cls"], d["score"], d["center"], d["extent"], cam_pose, now=r["t"])
                 m = nearest_gt(d, gt)
-                dets_log.append(dict(cls=d["cls"], score=round(d["score"], 3), dist=round(d["dist"], 2),
+                dets_log.append(dict(frame=r["name"], cls=d["cls"], score=round(d["score"], 3), dist=round(d["dist"], 2),
+                                     center=[round(float(v), 3) for v in np.asarray(d["center"])[:3]],
+                                     extent=[round(float(v), 3) for v in np.asarray(d["extent"])[:3]], t=r["t"],
+                                     cam_pose=[round(float(v), 4) for v in cam_pose],
+                                     box=[round(float(v), 1) for v in d["box"]],
                                      tp=m is not None, err=round(m[0], 3) if m else None))
             mem.end_frame(T, K, (rgb.shape[1], rgb.shape[0]), depth, now=r["t"])
             kf_log.append(dict(t=r["t"], T=T.tolist(),
