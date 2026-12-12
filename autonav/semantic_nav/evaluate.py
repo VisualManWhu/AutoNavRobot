@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Evaluate semantic-instruction navigation runs against ground truth.
+
+Success: the dog stopped (final pose) within REACH m of the footprint of ANY valid target instance, facing it
+(|bearing to the target centre - heading| <= FACE_DEG), with line of sight on the GT map (no occupied cell between the
+robot and the footprint), within the time limit.
+Failure attribution: instruction (parsed class / anchor wrong), wrong_target (the runner chose an object that is not a
+valid target), navigation (valid target chosen but not reached / not facing / no line of sight / timeout), not_found
+(no candidate or none reachable). "False claim" = the runner claimed found but the GT check fails.
+
+    .venv/bin/python -m autonav.semantic_nav.evaluate --tasks config/semnav_840873.json --runs outputs/semnav/840873_gt/runs.json
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+from collections import Counter, defaultdict
+
+import numpy as np
+from PIL import Image
+
+from autonav.semantic_nav.instruction import parse_instruction
+from autonav.semantic_nav.tasks import footprint_dist
+
+REACH, FACE_DEG = 1.0, 45.0
+
+
+def los(gmap, meta, p, lm):
+    """line of sight from the robot to the nearest footprint point (occupied cells inside the footprint ignored)."""
+    s, mn, mx = meta["scale"], meta["min"], meta["max"]
+    qx = min(max(p[0], lm["lo"][0]), lm["hi"][0])
+    qy = min(max(p[1], lm["lo"][1]), lm["hi"][1])
+    n = max(2, int(math.hypot(qx - p[0], qy - p[1]) / (s / 2)))
+    for t in np.linspace(0.15, 1.0, n):
+        x, y = p[0] + (qx - p[0]) * t, p[1] + (qy - p[1]) * t
+        if lm["lo"][0] - 0.05 <= x <= lm["hi"][0] + 0.05 and lm["lo"][1] - 0.05 <= y <= lm["hi"][1] + 0.05:
+            break
+        r, c = int((-y - mn[1]) / s), int((x + mx[0]) / s)
+        if 0 <= r < gmap.shape[0] and 0 <= c < gmap.shape[1] and gmap[r, c] == 0:
+            return False
+    return True
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--tasks", required=True)
+    ap.add_argument("--runs", required=True)
+    a = ap.parse_args()
+    T = json.load(open(a.tasks))
+    sid = T["scene"]
+    igs = [d for d in os.listdir("data/InteriorGS") if d.endswith(sid)][0]
+    meta = json.load(open(f"data/InteriorGS/{igs}/occupancy.json"))
+    gmap = np.array(Image.open(f"data/pointnav/{sid}/map.pgm"))
+    lms = {l["id"]: l for l in T["memory_gt"]}
+    tasks = {t["id"]: t for t in T["tasks"]}
+    rows = []
+    for r in json.load(open(a.runs)):
+        t = tasks[r["id"]]
+        cls, anchor = parse_instruction(t["instruction"])
+        p = r.get("final_pose")
+        best = None
+        for tid in t["targets"]:
+            lm = lms[tid]
+            if p is None:
+                continue
+            d = footprint_dist(p[0], p[1], lm)
+            bear = math.degrees(abs(math.atan2(math.sin(math.atan2(lm["center"][1] - p[1], lm["center"][0] - p[0]) - p[2]),
+                                               math.cos(math.atan2(lm["center"][1] - p[1], lm["center"][0] - p[0]) - p[2]))))
+            ok = d <= REACH and bear <= FACE_DEG and los(gmap, meta, p, lm)
+            if best is None or (ok, -d) > (best[0], -best[1]):
+                best = (ok, d, bear, tid)
+        success = bool(best and best[0]) and r["time_s"] <= t["time_limit_s"] + 1
+        if success:
+            why = "success"
+        elif cls != t["cls"] or (t["kind"] == "relation" and anchor != t.get("anchor")):
+            why = "instruction"
+        elif r.get("chosen") is None:
+            why = "not_found"
+        elif r["chosen"] not in t["targets"]:
+            why = "wrong_target"
+        else:
+            why = "navigation"
+        rows.append(dict(id=r["id"], kind=t["kind"], lang=t["lang"], instruction=t["instruction"], success=success,
+                         claimed=r["result"] == "claimed", why=why, chosen=r.get("chosen"),
+                         nearest_valid_m=round(best[1], 2) if best else None,
+                         bearing_deg=round(best[2], 0) if best else None, time_s=r["time_s"], falls=r["falls"]))
+    n = len(rows)
+    ok = sum(r["success"] for r in rows)
+    claims = [r for r in rows if r["claimed"]]
+    lines = [f"scene {sid}: {ok}/{n} = {ok / max(n, 1):.0%} success; mean time {np.mean([r['time_s'] for r in rows]):.0f} s; "
+             f"falls {sum(r['falls'] for r in rows)}",
+             f"claimed found {len(claims)}, of which wrong (false claims) {sum(not r['success'] for r in claims)}"]
+    for k in ("object", "relation"):
+        R = [r for r in rows if r["kind"] == k]
+        if R:
+            lines.append(f"  {k:9s} {sum(r['success'] for r in R)}/{len(R)}")
+    for lg in ("zh", "en"):
+        R = [r for r in rows if r["lang"] == lg]
+        if R:
+            lines.append(f"  lang {lg}   {sum(r['success'] for r in R)}/{len(R)}")
+    lines.append("outcomes: " + ", ".join(f"{k} {v}" for k, v in Counter(r["why"] for r in rows).most_common()))
+    for r in rows:
+        if not r["success"]:
+            lines.append(f"  task {r['id']:2d} [{r['kind']}] {r['instruction']}: {r['why']} (chosen {r['chosen']}, nearest valid "
+                         f"{r['nearest_valid_m']} m, bearing {r['bearing_deg']} deg, {r['time_s']} s)")
+    txt = "\n".join(lines)
+    print(txt)
+    base = os.path.dirname(a.runs)
+    open(os.path.join(base, "semnav_eval.txt"), "w").write(txt + "\n")
+    json.dump(rows, open(os.path.join(base, "semnav_eval.json"), "w"), indent=1)
+
+
+if __name__ == "__main__":
+    main()

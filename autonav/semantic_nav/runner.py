@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Navigation by semantic instructions (plan step 5b, N1): instruction -> target class (+ anchor) -> candidate objects
+from the semantic memory -> Nav2 (default stack) to a viewpoint next to the object, facing it -> claim "found".
+
+Memory tiers: --memory gt (labels.json landmarks from the task file: upper bound) or --memory topic (the dog's own
+/semantic_memory from the perception node). Candidates: landmarks of the class (relation tasks: within RELATION_M of
+an anchor-class landmark), nearest by planned path first; the next one is tried if the viewpoint is unreachable or
+the drive fails, until the time limit. Logs per task (trajectory / plans / costmaps through PointNavRunner) for the
+GT evaluation (autonav.semantic_nav.evaluate) and the videos.
+
+    python3 -m autonav.semantic_nav.runner --tasks config/semnav_840873.json --log outputs/semnav/840873_gt/runs.json  (scripts/run_semnav.sh)
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import time
+
+import rclpy
+from geometry_msgs.msg import Twist
+from std_msgs.msg import String
+
+from autonav.semantic_nav.instruction import parse_instruction
+from autonav.ros.pointnav_runner import PointNavRunner
+
+RELATION_M = 1.2
+
+
+class SemNavRunner(PointNavRunner):
+    def __init__(self, a):
+        super().__init__(a)
+        self.mem_gt = None
+        self.memory = None
+        if a.memory == "topic":
+            self.create_subscription(String, "/semantic_memory", lambda m: setattr(self, "memory", json.loads(m.data)), 10)
+
+    def landmarks(self):
+        if self.mem_gt is not None:
+            return self.mem_gt
+        return (self.memory or {}).get("landmarks", [])
+
+    def candidates(self, cls, anchor):
+        L = [l for l in self.landmarks() if l["label"] == cls]
+        if anchor:
+            A = [l for l in self.landmarks() if l["label"] == anchor]
+            L = [l for l in L if any(math.hypot(l["center"][0] - b["center"][0], l["center"][1] - b["center"][1]) < RELATION_M
+                                     for b in A)]
+        p = self.pose()
+        L.sort(key=lambda l: math.hypot(l["center"][0] - p[0], l["center"][1] - p[1]) if p else 0)
+        return L
+
+    def viewpoint(self, lm):
+        """map point next to the footprint (0.5-0.9 m outside it) on the robot's side first, facing the object."""
+        cx, cy = lm["center"][0], lm["center"][1]
+        p = self.pose(retries=50)
+        if p is None:
+            return None
+        ang = math.atan2(p[1] - cy, p[0] - cx)
+        half = 0.5 * max(lm["extent"][0], lm["extent"][1])
+        for dang in (0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.4, -2.4, math.pi):
+            for standoff in (0.6, 0.8, 0.45):
+                r = half + standoff
+                g = self.safe_goal(cx + r * math.cos(ang + dang), cy + r * math.sin(ang + dang), p, radius=0.2, max_cost=50)
+                if g is None:
+                    continue
+                L = self.plan_length(*g)
+                if L is not None:
+                    return g[0], g[1], math.atan2(cy - g[1], cx - g[0]), L
+        return None
+
+    def face(self, x, y, tol=0.1, max_s=8.0):
+        t0 = self.now()
+        while self.now() - t0 < max_s:
+            p = self.pose(retries=2)
+            if p is None:
+                self.wait_s(0.1)
+                continue
+            err = math.atan2(y - p[1], x - p[0]) - p[2]
+            err = math.atan2(math.sin(err), math.cos(err))
+            if abs(err) < tol:
+                break
+            m = Twist()
+            m.angular.z = math.copysign(0.6, err)
+            self.pub_cmd.publish(m)
+            self.wait_s(0.05)
+        self.pub_cmd.publish(Twist())
+
+    def run_task(self, task):
+        x, y, yaw = task["start"]
+        for _ in range(3):
+            self.pub_reset.publish(String(data=f"{x} {y} {yaw}"))
+            self.wait_s(0.3)
+        self.wait_s(3.0)
+        self.clear_costmaps()
+        self.wait_s(1.0)
+        cls, anchor = parse_instruction(task["instruction"])
+        f0, r0 = self.falls, self.n_recoveries
+        self.rec = dict(id=task["id"], bin=task["kind"], start=task["start"], goal=[x, y], shortest_m=0.0,
+                        timeout_s=task["time_limit_s"], traj=[], plans=[], states=[], path_m=0.0, goal_t=None,
+                        instruction=task["instruction"], parsed=dict(cls=cls, anchor=anchor), tries=[])
+        t0 = self.now()
+        self.rec["t_start"] = round(t0, 2)
+        self.log_state("navigating")
+        claimed, chosen = False, None
+        if cls is None:
+            self.rec["tries"].append(dict(reason="instruction not understood"))
+        else:
+            for lm in self.candidates(cls, anchor):
+                remaining = task["time_limit_s"] - (self.now() - t0)
+                if remaining < 8:
+                    break
+                vp = self.viewpoint(lm)
+                if vp is None:
+                    self.rec["tries"].append(dict(id=lm["id"], reason="no reachable viewpoint"))
+                    continue
+                self.rec["goal"] = [round(lm["center"][0], 3), round(lm["center"][1], 3)]
+                ok = self.go(vp[0], vp[1], vp[2], timeout=remaining - 3)
+                p = self.pose()
+                if p and math.hypot(p[0] - vp[0], p[1] - vp[1]) < 0.35:
+                    self.face(lm["center"][0], lm["center"][1])
+                    claimed, chosen = True, lm["id"]
+                    self.rec["tries"].append(dict(id=lm["id"], reason="arrived"))
+                    break
+                self.rec["tries"].append(dict(id=lm["id"], reason="drive failed" if not ok else "stopped short"))
+        t_end = self.now()
+        p = self.pose()
+        self.rec.update(result="claimed" if claimed else "not_found", chosen=chosen, t_end=round(t_end, 2),
+                        time_s=round(t_end - t0, 1), final_pose=[round(v, 3) for v in p] if p else None,
+                        falls=self.falls - f0, recoveries=self.n_recoveries - r0, final_dist=None)
+        self.log_state("claimed" if claimed else "not_found")
+        rec, self.rec = self.rec, None
+        return rec
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--tasks", required=True)
+    ap.add_argument("--log", required=True)
+    ap.add_argument("--memory", default="gt", choices=["gt", "topic"])
+    ap.add_argument("--max_time", type=float, default=0)
+    ap.add_argument("--min_size", type=int, default=8)
+    a = ap.parse_args()
+    rclpy.init()
+    n = SemNavRunner(a)
+    T = json.load(open(a.tasks))
+    if a.memory == "gt":
+        n.mem_gt = T["memory_gt"]
+    t0 = time.monotonic()
+    while n.pose() is None and time.monotonic() - t0 < 120:
+        rclpy.spin_once(n, timeout_sec=0.2)
+    n.nav.wait_for_server(timeout_sec=60)
+    out = []
+    for task in T["tasks"]:
+        r = n.run_task(task)
+        out.append(r)
+        n.get_logger().info(f"task {r['id']} [{task['kind']}] '{task['instruction']}' -> {r['parsed']}: {r['result']} "
+                            f"(target {r['chosen']}) in {r['time_s']:.0f}s, falls {r['falls']}")
+        json.dump(out, open(a.log, "w"))
+    n.destroy_node()
+    rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()
