@@ -88,6 +88,10 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--link_ov", type=float, default=LINK_OV)
     ap.add_argument("--min_views", type=int, default=MIN_VIEWS)
+    ap.add_argument("--merge_touch", type=float, default=1.01, help="second-pass merge: touching voxels / smaller set")
+    ap.add_argument("--feat", default="", help="mask_features.py npz: merge touching groups only if they look alike")
+    ap.add_argument("--cos_same", type=float, default=0.80)
+    ap.add_argument("--cos_any", type=float, default=0.90)
     a = ap.parse_args()
     meta = json.load(open(os.path.join(a.sam3, "vocab.json")))
     vocab = {v["concept"]: v for v in meta["vocab"]}
@@ -120,6 +124,71 @@ def main():
     groups = defaultdict(list)
     for i in range(len(keys)):
         groups[uf.find(i)].append(i)
+    # second pass: merge groups whose voxel sets touch / overlap (dilated by one voxel) and whose top concepts agree -
+    # one object seen from different sides yields masks that do not overlap each other but meet in 3D
+    G = list(groups.values())
+    gvox = [set().union(*(MV[keys[i]] for i in g)) for g in G]
+    gtop = []
+    for g in G:
+        v = defaultdict(float)
+        for i in g:
+            for c, s_ in conc[keys[i]].items():
+                v[c] += s_
+        gtop.append(max(v, key=v.get))
+    NB = [(dx, dy, dz) for dx in (-1, 0, 1) for dy in (-1, 0, 1) for dz in (-1, 0, 1)]
+    owner = {}
+    for gi, vs in enumerate(gvox):
+        for v in vs:
+            owner.setdefault(v, []).append(gi)
+    uf2 = UF()
+    touch = Counter()
+    for gi, vs in enumerate(gvox):
+        if len(vs) < MIN_MASK_VOX:
+            continue
+        for v in vs:
+            for d in NB:
+                for gj in owner.get((v[0] + d[0], v[1] + d[1], v[2] + d[2]), ()):
+                    if gj > gi:
+                        touch[(gi, gj)] += 1
+    gfeat = None
+    if a.feat:
+        z = np.load(a.feat)
+        F = {k: f for k, f in zip(z["keys"], z["feats"])}
+        gfeat = []
+        for g in G:
+            fs = [F[f"{keys[i][0]}:{keys[i][1]}"] for i in g if f"{keys[i][0]}:{keys[i][1]}" in F]
+            m = np.mean(fs, axis=0) if fs else None
+            gfeat.append(m / np.linalg.norm(m) if m is not None else None)
+    for (gi, gj), n in touch.items():
+        if n / min(len(gvox[gi]), len(gvox[gj])) < a.merge_touch:
+            continue
+        if gfeat is None:
+            ok = gtop[gi] == gtop[gj]
+        else:
+            if gfeat[gi] is None or gfeat[gj] is None:
+                continue
+            cos = float(gfeat[gi] @ gfeat[gj])
+            ok = (gtop[gi] == gtop[gj] and cos >= a.cos_same) or cos >= a.cos_any
+        if ok:
+            uf2.union(gi, gj)
+    # absorb: a small group lying inside a bigger same-top-concept group's box joins it (parts of one object)
+    gbox = []
+    for vs in gvox:
+        V = np.array(list(vs)) if vs else np.zeros((1, 3))
+        gbox.append((V.min(0) - 2, V.max(0) + 2))
+    order = sorted(range(len(G)), key=lambda i: -len(gvox[i]))
+    for bi, big in enumerate(order):
+        lo, hi = gbox[big]
+        for small in order[bi + 1:]:
+            if gtop[small] != gtop[big] or len(gvox[small]) > 0.5 * len(gvox[big]) or len(gvox[small]) == 0:
+                continue
+            V = np.array(list(gvox[small]))
+            if ((V >= lo) & (V <= hi)).all(1).mean() >= 0.8:
+                uf2.union(big, small)
+    merged = defaultdict(list)
+    for gi, g in enumerate(G):
+        merged[uf2.find(gi)].extend(g)
+    groups = merged
     objs = []
     for g in groups.values():
         frames = {keys[i][0] for i in g}

@@ -63,7 +63,8 @@ def main():
 <dt>votes</dt><dd>{html.escape(c['votes'])}</dd><dt>views</dt><dd>{c['views']}</dd><dt>size</dt><dd>{c['size']}</dd>
 {f"<dt>gate</dt><dd>{html.escape(c['rej'])}</dd>" if c['rej'] else ''}</dl></article>""" for c in cards)
     page = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{html.escape(a.title)}</title><style>
+<title>{html.escape(a.title)}</title>
+<meta name="claude:search" content="A grid of object evidence cards from a 3D semantic mapping run in a simulated apartment. Each card shows the best camera view of one detected object with its mask outlined, its label, vote scores, size, number of views and whether it matches a ground-truth object. Colour-coded borders mark matches, partial matches and misses."><style>
 :root{{--bg:#f6f6f4;--card:#fff;--ink:#222;--mute:#666;--good:#2e8b57;--mid:#c88a00;--bad:#c0392b;--line:#ddd}}
 @media (prefers-color-scheme: dark){{:root:not([data-theme="light"]){{--bg:#16181a;--card:#202326;--ink:#eee;--mute:#aaa;--line:#333}}}}
 :root[data-theme="dark"]{{--bg:#16181a;--card:#202326;--ink:#eee;--mute:#aaa;--line:#333}}
