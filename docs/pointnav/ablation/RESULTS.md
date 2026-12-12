@@ -35,3 +35,18 @@ behind door 67, which the 0.4 m tall dog passes under) -> the channel is measure
 repeated approach failures at a 0.62 m furniture gap cost time. Passes that were attempted mostly worked (5 passed,
 4 stuck). M v1 cleared furniture interiors (rays under tables, sparse L1 band) -> fixed by locking prior obstacle
 interiors (M2).
+
+## 2026-12-12: door 67 resolved - simulator artefacts, not navigation
+
+| config (0016_840873, 21 episodes, exact collision) | success | SPL | falls | recoveries | door 67 crossed / reached |
+|---|---|---|---|---|---|
+| X: default Nav2, /scan_l1 band 0.06-0.50 m | 10/21 | 0.41 | 5 | 90 | 0 / 9 |
+| GM3: + memory map + passage skill | 10/21 | 0.42 | 4 | 67 | 2 / 9 |
+| GM4: GM3 + /scan_l1 band 0.06-0.42 m | 17/21 | 0.71 | 3 | 35 | 8 / 10 |
+| **X2: default Nav2 + band 0.06-0.42 m** | **19/21** | **0.83** | **1** | **18** | **11 / 11** |
+
+The open door leaf in the channel behind door 67 hangs 0.45 m above the floor: inside the old 0.50 m L1 band it
+stopped the dog through the collision monitor although the 0.4 m tall dog passes under it. With exact collision and
+the band at the dog's height the default stack passes door 67 every time; the passage skill and the memory map add
+nothing on this benchmark (GM4 < X2). Defaults from now on: exact collision, L1 band 0.42 m, default Nav2 (no
+passage skill). The 0040 / 0013 baselines are re-run with the new band.
