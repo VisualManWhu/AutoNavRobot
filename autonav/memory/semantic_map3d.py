@@ -40,6 +40,13 @@ class FusionConfig:
     max_range_m: float = 6.0  # detections farther than this are ignored
     visible_range_m: float = 4.0  # negative evidence only within this range
     occlusion_margin_m: float = 0.35
+    # small, often adjacent instances (chairs around a table, chandeliers, plants): a fixed tight gate and no
+    # footprint-overlap merging - the size-proportional gate otherwise snowballs (two chairs merge -> bigger box ->
+    # bigger gate -> the next chair merges too)
+    small_classes: tuple = ("chair", "lamp", "plant", "tv", "toilet")
+    gate_small_m: float = 0.3
+    merge_small_overlap: float = 0.7
+    gate_max_m: float = 1.0
 
 
 @dataclass
@@ -132,7 +139,10 @@ class SemanticMap3D:
         when both are inside the gate (keeps a chair next to a table separate, merges re-detections)."""
         best, best_d, best_same, best_same_d = None, 1e9, None, 1e9
         for lm in self.landmarks.values():
-            gate = max(self.cfg.gate_min_m, self.cfg.gate_size_frac * lm.size_xy)
+            if lm.label in self.cfg.small_classes or cls in self.cfg.small_classes:
+                gate = self.cfg.gate_small_m
+            else:
+                gate = min(self.cfg.gate_max_m, max(self.cfg.gate_min_m, self.cfg.gate_size_frac * lm.size_xy))
             d = float(np.linalg.norm((lm.center - center)[:2]))
             dz = abs(lm.center[2] - center[2])
             if d > gate or dz > max(0.5, lm.extent[2]):
@@ -199,7 +209,8 @@ class SemanticMap3D:
                         np.maximum(a.center - a.extent / 2, b.center - b.extent / 2)
                     inter = max(0.0, ov[0]) * max(0.0, ov[1])
                     smaller = min(a.extent[0] * a.extent[1], b.extent[0] * b.extent[1])
-                    if smaller > 0 and inter / smaller > 0.3 and ov[2] > 0:
+                    thr = self.cfg.merge_small_overlap if a.label in self.cfg.small_classes else 0.3
+                    if smaller > 0 and inter / smaller > thr and ov[2] > 0:
                         a.observations = (a.observations + b.observations)[-self.cfg.max_observations:]
                         for k, v in b.class_votes.items():
                             a.class_votes[k] = a.class_votes.get(k, 0.0) + v
