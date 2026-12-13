@@ -175,23 +175,51 @@ class SemNavRunner(PointNavRunner):
         scored.sort(key=lambda z: z[0])
         return [l for _, l in scored] + tail
 
+    @staticmethod
+    def box(lm):
+        if "lo" in lm and "hi" in lm:
+            return lm["lo"][0], lm["lo"][1], lm["hi"][0], lm["hi"][1]
+        cx, cy, ex, ey = lm["center"][0], lm["center"][1], lm["extent"][0], lm["extent"][1]
+        return cx - ex / 2, cy - ey / 2, cx + ex / 2, cy + ey / 2
+
+    @staticmethod
+    def box_dist(x, y, b):
+        return math.hypot(max(b[0] - x, 0, x - b[2]), max(b[1] - y, 0, y - b[3]))
+
+    @staticmethod
+    def near_point(x, y, b):
+        return min(max(x, b[0]), b[2]), min(max(y, b[1]), b[3])
+
     def viewpoint(self, lm):
-        """map point next to the footprint (0.5-0.9 m outside it) on the robot's side first, facing the object."""
-        cx, cy = lm["center"][0], lm["center"][1]
+        """stand-off measured from the footprint's EDGE (not half its longest side - long wardrobes): candidates on rings
+        0.45 / 0.65 / 0.85 m outside the box, every 15 deg, the robot's side first; the reached cell must stay within
+        0.95 m of the box (1.25 m for raised objects). Objects in small rooms: rings out to 1.2 m (doorways)."""
+        b = self.box(lm)
+        cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
         p = self.pose(retries=50)
         if p is None:
             return None
-        ang = math.atan2(p[1] - cy, p[0] - cx)
-        half = 0.5 * max(lm["extent"][0], lm["extent"][1])
-        for dang in (0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.4, -2.4, math.pi):
-            for standoff in (0.45, 0.6, 0.8):
-                r = half + standoff
-                g = self.safe_goal(cx + r * math.cos(ang + dang), cy + r * math.sin(ang + dang), p, radius=0.2, max_cost=50)
-                if g is None:
-                    continue
-                L = self.plan_length(*g)
-                if L is not None:
-                    return g[0], g[1], math.atan2(cy - g[1], cx - g[0]), L
+        raised = lm.get("lo", [0, 0, 0])[2] > 0.6 if "lo" in lm else lm["center"][2] - lm["extent"][2] / 2 > 0.6
+        lim = 1.25 if raised else 0.95
+        ang0 = math.atan2(p[1] - cy, p[0] - cx)
+        angs = sorted((math.radians(a) for a in range(0, 360, 15)),
+                      key=lambda a: abs(math.atan2(math.sin(a - ang0), math.cos(a - ang0))))
+        for rings, limit in (((0.45, 0.65, 0.85), lim), ((1.0, 1.2), lim + 0.35)):
+            for a in angs:
+                dx, dy = math.cos(a), math.sin(a)
+                # exit point of the ray from the centre through the box, then out by the ring distance
+                tx = (b[2] - cx) / dx if dx > 1e-6 else ((b[0] - cx) / dx if dx < -1e-6 else 1e9)
+                ty = (b[3] - cy) / dy if dy > 1e-6 else ((b[1] - cy) / dy if dy < -1e-6 else 1e9)
+                te = min(tx, ty)
+                for d in rings:
+                    x, y = cx + (te + d) * dx, cy + (te + d) * dy
+                    g = self.safe_goal(x, y, p, radius=0.15, max_cost=50)
+                    if g is None or self.box_dist(g[0], g[1], b) > limit:
+                        continue
+                    L = self.plan_length(*g)
+                    if L is not None:
+                        nx, ny = self.near_point(g[0], g[1], b)
+                        return g[0], g[1], math.atan2(ny - g[1], nx - g[0]), L
         return None
 
     def face(self, x, y, tol=0.1, max_s=8.0):
@@ -252,7 +280,17 @@ class SemNavRunner(PointNavRunner):
                 ok = self.go(vp[0], vp[1], vp[2], timeout=remaining - 3)
                 p = self.pose()
                 if p and math.hypot(p[0] - vp[0], p[1] - vp[1]) < 0.35:
-                    self.face(lm["center"][0], lm["center"][1])
+                    b = self.box(lm)
+                    for _ in range(2):  # face the near side of the footprint, check, retry once
+                        q = self.pose()
+                        nx, ny = self.near_point(q[0], q[1], b) if q else (lm["center"][0], lm["center"][1])
+                        if q and math.hypot(nx - q[0], ny - q[1]) < 0.05:
+                            nx, ny = lm["center"][0], lm["center"][1]
+                        self.face(nx, ny, tol=0.1, max_s=12.0)
+                        q = self.pose()
+                        if q and abs(math.atan2(math.sin(math.atan2(ny - q[1], nx - q[0]) - q[2]),
+                                                math.cos(math.atan2(ny - q[1], nx - q[0]) - q[2]))) < 0.25:
+                            break
                     claimed, chosen = True, lm["id"]
                     self.rec["tries"].append(dict(id=lm["id"], reason="arrived"))
                     break

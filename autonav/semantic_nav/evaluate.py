@@ -75,8 +75,12 @@ def main():
             if p is None:
                 continue
             d = footprint_dist(p[0], p[1], lm)
-            bear = math.degrees(abs(math.atan2(math.sin(math.atan2(lm["center"][1] - p[1], lm["center"][0] - p[0]) - p[2]),
-                                               math.cos(math.atan2(lm["center"][1] - p[1], lm["center"][0] - p[0]) - p[2]))))
+            def _bear(tx, ty):
+                a_ = math.atan2(ty - p[1], tx - p[0]) - p[2]
+                return math.degrees(abs(math.atan2(math.sin(a_), math.cos(a_))))
+            nx, ny = min(max(p[0], lm["lo"][0]), lm["hi"][0]), min(max(p[1], lm["lo"][1]), lm["hi"][1])
+            # facing the object: its centre or its nearest footprint point within FACE_DEG (long objects)
+            bear = min(_bear(lm["center"][0], lm["center"][1]), _bear(nx, ny) if (nx, ny) != (p[0], p[1]) else 180.0)
             raised = lm["lo"][2] > 0.6 and not STRICT
             reach = REACH_HIGH if raised else REACH  # lamps over tables, wall-hung objects
             # raised objects are seen over furniture: the 2D map (furniture = occupied) cannot judge their line of sight
@@ -103,7 +107,8 @@ def main():
     n = len(rows)
     ok = sum(r["success"] for r in rows)
     claims = [r for r in rows if r["claimed"]]
-    lines = [f"scene {sid}: {ok}/{n} = {ok / max(n, 1):.0%} success; mean time {np.mean([r['time_s'] for r in rows]):.0f} s; "
+    ok150 = sum(r["success"] and r["time_s"] <= 150 for r in rows)
+    lines = [f"scene {sid}: {ok}/{n} = {ok / max(n, 1):.0%} success ({ok150} within 150 s); mean time {np.mean([r['time_s'] for r in rows]):.0f} s; "
              f"falls {sum(r['falls'] for r in rows)}",
              f"claimed found {len(claims)}, of which wrong (false claims) {sum(not r['success'] for r in claims)}"]
     for k in ("object", "relation"):
