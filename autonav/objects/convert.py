@@ -65,4 +65,5 @@ if __name__ == "__main__":
     a = ap.parse_args()
     sc = Scene(a.scene)
     s2(sc)
-    m2(sc)
+    if not a.scene.endswith("h"):  # M2 exists only for the dog runs
+        m2(sc)

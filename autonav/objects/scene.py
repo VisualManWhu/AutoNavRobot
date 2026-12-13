@@ -28,6 +28,13 @@ SCENES = {
                  sam3="outputs/semantic/840873/sam3", s2="outputs/semantic/840873/s2/objects.json", m2="outputs/m2/840873"),
     "0013": dict(sid="840910", igs="0013_840910", kf="outputs/pointnav/840910_exactcol/kf",
                  sam3="outputs/semantic/840910/sam3", s2="outputs/semantic/840910/s2/objects.json", m2="outputs/m2/840910"),
+    # hand-held 1.4 m viewpoint (autonav/objects/handheld_traj.py + sim/handheld_render.py), same scenes and GT
+    "0016h": dict(sid="840873", igs="0016_840873", kf="outputs/objects/handheld/0016/kf",
+                  sam3="outputs/objects/handheld/0016/sam3", s2="outputs/objects/handheld/0016/s2/objects.json",
+                  m2="outputs/m2/840873"),
+    "0013h": dict(sid="840910", igs="0013_840910", kf="outputs/objects/handheld/0013/kf",
+                  sam3="outputs/objects/handheld/0013/sam3", s2="outputs/objects/handheld/0013/s2/objects.json",
+                  m2="outputs/m2/840910"),
 }
 
 
