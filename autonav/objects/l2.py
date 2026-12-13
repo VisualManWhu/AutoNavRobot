@@ -47,7 +47,7 @@ import cv2
 import numpy as np
 from scipy.spatial import cKDTree
 
-from autonav.objects.maskclust import components
+from autonav.objects.maskclust import components, front_layer
 from autonav.objects.o1 import FAMILY
 from autonav.objects.scene import Scene, depth
 
@@ -218,8 +218,9 @@ def render_hull(F: Frames, f, hull, Ti):
 
 class L2:
     def __init__(self, sc: Scene, keep, l1_pts, struct_lab, normals, conc_info, log=print, random_order=False, seed=0,
-                 hull_shapes=False, mask_split=False, hanging=False):
+                 hull_shapes=False, mask_split=False, hanging=False, depth_layer=False):
         self.sc, self.log = sc, log
+        self.depth_layer = depth_layer
         self.hull_shapes, self.mask_split, self.hanging = hull_shapes, mask_split, hanging
         self.split_stats, self.hang_stats = Counter(), Counter()
         self.F = Frames(sc)
@@ -263,6 +264,8 @@ class L2:
                     continue
                 ids = px[mk]
                 ids = ids[ids >= 0]
+                if self.depth_layer:
+                    ids = front_layer(self.sc, f, ids, top)
                 ok = ids[self.keep[ids] & ~self.inl1[ids]]
                 if len(ok) < 20 or len(ok) < 0.4 * max(len(ids), 1):
                     continue

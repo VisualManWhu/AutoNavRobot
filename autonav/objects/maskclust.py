@@ -44,8 +44,42 @@ P = dict(mask_visible=0.3, undersegment=0.3, consensus=0.9, contained=0.8, point
          size_tol=0.10)
 
 
-def mask_points(sc: Scene, keep_point=None, erode=1):
-    """[(frame, mask_id)], [point id arrays], [concepts]; keep_point: bool (N,) points allowed in masks"""
+POROUS_C = {"potted plant", "chair", "armchair", "stool", "lamp", "floor lamp", "ceiling light", "coat rack", "fan",
+            "hanging clothes", "basket", "trash can", "shelf", "bookshelf"}
+GAP = dict(porous=0.10, solid=0.25)
+
+
+def front_layer(sc: Scene, f, ids, concept):
+    """keep the mask's front depth layer: walking from the near end of the mask's depth histogram (2.5 cm bins,
+    from the 5th percentile), cut at the first empty depth band >= gap (0.10 m for see-through concepts such as
+    plants, lamp shades, chair backs; 0.25 m otherwise). Pixels behind the cut are what the camera saw *through* the
+    object (the wall behind a plant) and do not belong to it. ids: per-pixel point ids (>= 0)."""
+    if len(ids) < 10:
+        return ids
+    T = sc.T[f]
+    z = (sc.points[ids] - T[:3, 3]) @ T[:3, 2]
+    gap = GAP["porous" if concept in POROUS_C else "solid"]
+    z0 = np.percentile(z, 5)
+    bins = np.arange(z0, z.max() + 0.05, 0.025)
+    if len(bins) < 3:
+        return ids
+    h, _ = np.histogram(z, bins=bins)
+    occ = h >= max(2, 0.01 * len(z))
+    run, cut = 0, None
+    for i, o in enumerate(occ):
+        if o:
+            run = 0
+            continue
+        run += 1
+        if run * 0.025 >= gap:
+            cut = bins[i - run + 1]
+            break
+    return ids if cut is None else ids[z <= cut]
+
+
+def mask_points(sc: Scene, keep_point=None, erode=1, depth_layer=False):
+    """[(frame, mask_id)], [point id arrays], [concepts]; keep_point: bool (N,) points allowed in masks;
+    depth_layer: keep only each mask's front depth layer (front_layer)"""
     info = sc.masks()
     keys, pts, conc = [], [], []
     k = np.ones((3, 3), np.uint8)
@@ -60,7 +94,10 @@ def mask_points(sc: Scene, keep_point=None, erode=1):
             if erode:
                 bm = cv2.erode(bm, k, iterations=erode)
             ids = pix[bm > 0]
-            ids = np.unique(ids[ids >= 0])
+            ids = ids[ids >= 0]
+            if depth_layer:
+                ids = front_layer(sc, f, ids, max(m["concepts"], key=m["concepts"].get))
+            ids = np.unique(ids)
             if keep_point is not None:
                 ids = ids[keep_point[ids]]
             if len(ids) >= P["min_pts"]:
@@ -257,9 +294,9 @@ def export(sc, objs, keys, conc, out, params, extra=None, mpts=None, partial=Fal
     print(c.most_common(20))
 
 
-def run_consensus(sc, keep_point, log=print):
+def run_consensus(sc, keep_point, log=print, depth_layer=False):
     t0 = time.time()
-    keys, pts, conc = mask_points(sc, keep_point)
+    keys, pts, conc = mask_points(sc, keep_point, depth_layer=depth_layer)
     log(f"{len(keys)} masks ({time.time() - t0:.0f} s)")
     vis, con, under = build_graph(len(sc.points), len(sc.names), keys, pts)
     log(f"graph: {len(under)} under-segmented masks dropped ({time.time() - t0:.0f} s)")

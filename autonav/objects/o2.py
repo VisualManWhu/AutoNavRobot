@@ -42,6 +42,7 @@ def main():
     ap.add_argument("--out", default="")
     ap.add_argument("--random_seeds", action="store_true", help="seed ablation: random order instead of scored")
     ap.add_argument("--no_grow", action="store_true")
+    ap.add_argument("--depth_layer", action="store_true", help="seed masks keep only their front depth layer")
     ap.add_argument("--hull", action="store_true", help="O4: item-level hypotheses take the observed convex hull as shape")
     ap.add_argument("--split", action="store_true", help="O4: split hypotheses holding several stable separate masks")
     ap.add_argument("--hanging", action="store_true", help="O4: lamps / ceiling lights hanging from one ceiling area -> one")
@@ -67,7 +68,7 @@ def main():
     log(f"L1 from {a.l1}: {len(L1o)} objects, {len(l1_pts)} points")
     info = sc.masks()
     l2 = L2(sc, keep, l1_pts, lab, N, info, log, random_order=a.random_seeds, hull_shapes=a.hull,
-            mask_split=a.split, hanging=a.hanging)
+            mask_split=a.split, hanging=a.hanging, depth_layer=a.depth_layer)
     acc, hyps = l2.run()
     # L2 objects: points inside the oriented box
     P = sc.points

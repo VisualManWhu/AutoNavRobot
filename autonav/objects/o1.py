@@ -290,6 +290,7 @@ def main():
     ap.add_argument("--vlm_all_merge", action="store_true", help="ambiguous pairs all merged (ablation)")
     ap.add_argument("--vlm_mode", choices=["mosaic", "crops"], default="mosaic",
                     help="mosaic: 4 views with both regions; crops: each region alone in its best view + one context view")
+    ap.add_argument("--depth_layer", action="store_true", help="masks keep only their front depth layer (see-through fix)")
     ap.add_argument("--vlm_debias", action="store_true", help="ask each pair twice (colours swapped), merge only if both say same")
     a = ap.parse_args()
     sc = Scene(a.scene)
@@ -307,7 +308,7 @@ def main():
     lab = np.load(sp)["label"]
     keep = lab == 0
     log(f"L0: {int((~keep).sum())} structure points removed, {int(keep.sum())} remain")
-    keys, pts, conc, vis, con, under, nodes = run_consensus(sc, keep, log)
+    keys, pts, conc, vis, con, under, nodes = run_consensus(sc, keep, log, depth_layer=a.depth_layer)
     fvis = frame_visible_sets(sc)
     frags = post_process(sc, nodes, keys, pts, conc, fvis)
     log(f"view consensus: {len(frags)} fragments")

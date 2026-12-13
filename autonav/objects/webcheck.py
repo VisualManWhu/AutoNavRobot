@@ -124,6 +124,37 @@ def write_splat(path, pos_v, scale, rgb, alpha, q_v):
     a[order].tofile(path)
 
 
+def wall_segments(sc, lab, min_pts=1500):
+    """wall points split into segments: one orientation (normal azimuth in 4 sectors, i.e. the two faces of a
+    Manhattan wall pair apart) and spatially connected (5 cm); small pieces join their nearest segment"""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    N = np.load(os.path.join(sc.c["out"], "l0", "structure.npz"))["normals"]
+    w = np.where(lab == 3)[0]
+    if len(w) == 0:
+        return []
+    az = (np.degrees(np.arctan2(N[w, 1], N[w, 0])) + 45) % 180 // 90  # 2 orientation classes (x-ish / y-ish)
+    segs = []
+    for a in (0, 1):
+        idx = w[az == a]
+        if len(idx) == 0:
+            continue
+        pr = cKDTree(sc.points[idx]).query_pairs(0.05, output_type="ndarray")
+        g = coo_matrix((np.ones(len(pr)), (pr[:, 0], pr[:, 1])), shape=(len(idx), len(idx)))
+        n, l = connected_components(g, directed=False)
+        segs += [idx[l == k] for k in range(n)]
+    big = [x for x in segs if len(x) >= min_pts]
+    small = np.concatenate([x for x in segs if len(x) < min_pts] or [np.zeros(0, np.int64)])
+    if big and len(small):
+        cent = np.concatenate(big)
+        lab_b = np.concatenate([np.full(len(x), k) for k, x in enumerate(big)])
+        _, j = cKDTree(sc.points[cent]).query(sc.points[small])
+        for k in range(len(big)):
+            big[k] = np.concatenate([big[k], small[lab_b[j] == k]])
+    big.sort(key=lambda x: -len(x))
+    return big
+
+
 # ---------------- pages data
 def colour(k):
     hsv = np.uint8([[[int(k * 37) % 180, 220, 255]]])
@@ -172,10 +203,23 @@ def build(scene, methods, n_photos=120):
             owner[ids] = oid
             recs.append((oid, o, ids))
         n_obj = len(recs)
-        for k, (nm, zh) in STRUCT.items():
-            ids = np.where(lab == (k if k < 4 else 4))[0]
-            recs.append((n_obj + k, dict(label=nm, label_zh=zh, layer="structure"), ids))
-            owner[ids] = n_obj + k
+        # structure records: floor, ceiling, door / window, and the walls one record per segment (connected wall
+        # points of one orientation); ids n+1 floor, n+2 ceiling, n+3 first wall segment, n+4 door / window, then
+        # the other wall segments (keeps the ids of the earlier 4-record version)
+        segs = wall_segments(sc, lab)
+        srec = {1: (np.where(lab == 1)[0], "floor", "地面"), 2: (np.where(lab == 2)[0], "ceiling", "天花板"),
+                4: (np.where(lab == 4)[0], "door/window", "门窗")}
+        sid = {1: n_obj + 1, 2: n_obj + 2, 4: n_obj + 4}
+        for k in (1, 2):
+            ids, nm, zh = srec[k]
+            recs.append((sid[k], dict(label=nm, label_zh=zh, layer="structure"), ids))
+        for j, ids in enumerate(segs):
+            oid = n_obj + 3 if j == 0 else n_obj + 4 + j
+            recs.append((oid, dict(label="wall", label_zh=f"墙段 {j + 1}", layer="structure"), ids))
+        ids, nm, zh = srec[4]
+        recs.append((sid[4], dict(label=nm, label_zh=zh, layer="structure"), ids))
+        for oid, o, ids in recs[n_obj:]:
+            owner[ids] = oid
         objbin = np.zeros(len(pos), np.uint16)
         objbin[near] = owner[gi[near]]
         od = os.path.join(out, "objects", m)
@@ -200,13 +244,11 @@ def build(scene, methods, n_photos=120):
             objs.append(rec)
             key = ("结构:" + label) if st else label
             pal.setdefault(key, "#%02x%02x%02x" % colour(len(pal) + 1))
-            if st:
-                cards[str(oid)] = []
-                continue
             sel = np.zeros(len(sc.points), bool)
             sel[ids] = True
             files = []
-            for n, f in enumerate(best_frames(sc, ids, 3, min_gap=15)):
+            sub = ids if len(ids) <= 20000 else ids[np.linspace(0, len(ids) - 1, 20000).astype(int)]
+            for n, f in enumerate(best_frames(sc, sub, 3 if not st else 2, min_gap=15)):
                 img = sc.rgb_image(f).copy()
                 px = np.asarray(sc.pix[f])
                 mk = np.where(px >= 0, sel[np.maximum(px, 0)], False).astype(np.uint8)
@@ -216,6 +258,10 @@ def build(scene, methods, n_photos=120):
                 mk = cv2.morphologyEx(mk, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
                 cs, _ = cv2.findContours(mk, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
                 bgr = np.ascontiguousarray(img[:, :, ::-1])
+                if st:  # structure: semi-transparent tint of its pixels
+                    tint = bgr.copy()
+                    tint[mk > 0] = (0, 200, 255)
+                    bgr = cv2.addWeighted(tint, 0.45, bgr, 0.55, 0)
                 cv2.drawContours(bgr, cs, -1, (0, 0, 0), 5)
                 cv2.drawContours(bgr, cs, -1, (0, 255, 255), 2)
                 name = f"{oid}_{n}.jpg"
@@ -231,7 +277,7 @@ def build(scene, methods, n_photos=120):
         sel_f = np.linspace(0, len(sc.names) - 1, n_photos).round().astype(int)
         meta = []
         recd = {oid: o for oid, o, _ in recs}
-        SB = {1: (140, 110, 80), 2: (200, 200, 215), 3: (120, 150, 190), 4: (90, 210, 230)}
+        SB = {"floor": (140, 110, 80), "ceiling": (200, 200, 215), "wall": (120, 150, 190), "door/window": (90, 210, 230)}
         for n, f in enumerate(sel_f):
             img = np.ascontiguousarray(sc.rgb_image(f)[:, :, ::-1])
             cv2.imwrite(os.path.join(pd, f"{n}.jpg"), img, [cv2.IMWRITE_JPEG_QUALITY, 82])
@@ -244,7 +290,7 @@ def build(scene, methods, n_photos=120):
                 if mk.sum() < 60:
                     continue
                 if oid > n_obj:
-                    fill[mk > 0] = SB[oid - n_obj]
+                    fill[mk > 0] = SB[recd[oid]["label"]]
                     continue
                 r, g, b = colour(oid)
                 fill[mk > 0] = (b, g, r)
@@ -260,7 +306,7 @@ def build(scene, methods, n_photos=120):
             meta.append(dict(n=n, frame=int(f), plain=f"photos/{m}/{n}.jpg", overlay=f"photos/{m}/{n}_ov.jpg",
                              objects=[t for _, _, t in labels]))
         json.dump(dict(width=640, height=480, photos=meta), open(os.path.join(pd, "photos.json"), "w"))
-        print(f"[{scene}/{m}] {n_obj} objects + 4 structure records, {sum(len(v) for v in cards.values())} card images, "
+        print(f"[{scene}/{m}] {n_obj} objects + {len(recs) - n_obj} structure records, {sum(len(v) for v in cards.values())} card images, "
               f"{len(meta)} photos; {np.mean(objbin > 0):.0%} of gaussians carry an id")
     for fn in ("viewer.js", "boxes.js", "THIRD_PARTY_LICENSES.txt"):
         shutil.copy(os.path.join(IPHONE_WEB, fn), os.path.join(out, fn))
@@ -275,7 +321,7 @@ def build(scene, methods, n_photos=120):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--scenes", nargs="+", default=["0016h", "0013h"])
-    ap.add_argument("--methods", nargs="+", default=["o3", "s2"])
+    ap.add_argument("--methods", nargs="+", default=["o3", "s2", "o3d"])
     a = ap.parse_args()
     links = []
     for s in a.scenes:

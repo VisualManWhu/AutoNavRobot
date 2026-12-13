@@ -79,7 +79,7 @@
   </script>
   <div id="panel">
     <h2>仿真分割人工判读 · __SCENE__ · <span id="mname"></span></h2>
-    <div style="margin:0 0 6px">方法：<a id="m-o3" href="#">O3（默认）</a> · <a id="m-s2" href="#">S2（对照）</a></div>
+    <div style="margin:0 0 6px">方法：<a id="m-o3" href="#">O3（默认）</a> · <a id="m-s2" href="#">S2（对照）</a> · <a id="m-o3d" href="#">O3d（植物修复后）</a></div>
     <div id="status">加载场景中…（约 16 MB）</div>
     <button id="btn-color" type="button">按类别着色全部物体</button>
     <button id="btn-clear" type="button">取消高亮</button>
@@ -106,10 +106,11 @@
       var METHOD = params.get("method") || "o3";
       var OD = "objects/" + METHOD + "/";
       var showGt = false;
-      document.getElementById("mname").textContent = METHOD === "s2" ? "S2" : "O3";
+      document.getElementById("mname").textContent = { s2: "S2", o3d: "O3d" }[METHOD] || "O3";
       function relink(m) { var q = new URLSearchParams(location.search); q.set("method", m); return "objects.html?" + q.toString(); }
       document.getElementById("m-o3").href = relink("o3");
       document.getElementById("m-s2").href = relink("s2");
+      document.getElementById("m-o3d").href = relink("o3d");
       document.getElementById("lnk-photos").href = "photos.html?method=" + METHOD;
       function status(t) { document.getElementById("status").textContent = t; }
       var structs = [];
@@ -142,7 +143,7 @@
           var sz = (o.size || []).map(function (v) { return v.toFixed(2); }).join("×");
           var ann = R3DAnnot.data().objects[String(o.id)];
           if (ann) d.classList.add(ann.verdict);
-          var col = isStruct ? (pal["结构:" + o.label] || "#aaa") : (pal[o.label] || "#888");
+          var col = isStruct ? (pal["结构:" + o.label] || "#aaa") : (pal[o.label] || "#888");  // walls: one row per segment
           var meta = isStruct ? (sz + " m · " + o.gaussian_count + " 高斯")
                               : ((o.layer || "") + " · " + sz + " m" + (showGt && o.gt ? " · 真值 " + o.gt.label : ""));
           d.innerHTML = '<span class="sw" style="background:' + col + '"></span>' +
@@ -160,7 +161,7 @@
             d.classList.add("sel");
             showCard(o, isStruct);
             window.R3DBoxes.select(o.id);
-            if (isStruct) {  // room-sized: highlight only, no fly
+            if (isStruct && (o.label === "floor" || o.label === "ceiling")) {  // room-sized: highlight only, no fly
               window.highlightObject(o.id);
               return;
             }
@@ -189,7 +190,7 @@
               objs = a[0].objects.filter(function (o) { return o.level !== "structure"; })
                 .sort(function (x, y) { return x.label < y.label ? -1 : x.label > y.label ? 1 : x.id - y.id; });
               render();
-              window.R3DBoxes.set(objs, pal);
+              window.R3DBoxes.set(objs.concat(structs.filter(function (o) { return o.label !== "floor" && o.label !== "ceiling"; })), pal);
               return afterScene();
             }).catch(function (e) { status("物体加载失败：" + e); });
         },
