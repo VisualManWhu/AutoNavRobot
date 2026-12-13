@@ -132,11 +132,13 @@ def evaluate(scene: Scene, objs, pts_of=None, name=""):
     # coverage matrix cov[p][g] = fraction of g's points inside p
     cov = defaultdict(dict)
     pfrac_in = defaultdict(dict)  # fraction of p's points inside g
+    ppts = {}
     for pi, o in enumerate(objs):
         if pts_of is not None and str(o["id"]) in pts_of:
             pids = np.asarray(pts_of[str(o["id"])])
         else:
             pids = np.where(in_box(scene.points, np.array(o["lo"]), np.array(o["hi"])))[0]
+        ppts[pi] = pids
         if len(pids) == 0:
             continue
         gi, n = np.unique(own[pids], return_counts=True)
@@ -163,6 +165,27 @@ def evaluate(scene: Scene, objs, pts_of=None, name=""):
                 npred += len(P)
                 nseen += sum(g["seen"] for g in G)
             R[metric] = dict(prec=tp / max(npred, 1), rec=tps / max(nseen, 1), tp=tp, n_pred=npred, tps=tps, n_seen=nseen)
+        # point-level: Hungarian per class on point IoU (prediction's points vs the GT's assigned points) >= 0.25
+        tp = tps = npred = nseen = 0
+        gset = {i: set(gpts[i]) for i in G_all}
+        for c in sorted({gts[i]["cls"] for i in G_all if gts[i]["cls"]}):
+            Pi = [pi for pi, o in enumerate(objs) if o["cls"] == c]
+            Gi = [i for i in G_all if gts[i]["cls"] == c]
+            npred += len(Pi)
+            nseen += sum(gts[i]["seen"] for i in Gi)
+            if not Pi or not Gi:
+                continue
+            C = np.zeros((len(Pi), len(Gi)))
+            for a_, pi in enumerate(Pi):
+                ps = set(ppts.get(pi, np.zeros(0, int)).tolist())
+                for b_, i in enumerate(Gi):
+                    inter = len(ps & gset[i]) if gset[i] else 0
+                    C[a_, b_] = inter / max(len(ps) + len(gset[i]) - inter, 1)
+            r_, c_ = linear_sum_assignment(-C)
+            m_ = [(x, y) for x, y in zip(r_, c_) if C[x, y] >= IOU_THR]
+            tp += len(m_)
+            tps += sum(gts[Gi[y]]["seen"] for _, y in m_)
+        R["piou"] = dict(prec=tp / max(npred, 1), rec=tps / max(nseen, 1), tp=tp, n_pred=npred, tps=tps, n_seen=nseen)
         # class-agnostic recall
         Gg = [gts[i] for i in Gs]
         m = match(objs, Gg, "iou")
@@ -205,7 +228,7 @@ def evaluate(scene: Scene, objs, pts_of=None, name=""):
         r = res[layer]
         lines.append(f"[{layer}] class-aware IoU>={IOU_THR}: P {R['iou']['tp']}/{R['iou']['n_pred']} = {R['iou']['prec']:.0%}, "
                      f"R {R['iou']['tps']}/{R['iou']['n_seen']} = {R['iou']['rec']:.0%} | centre 1 m: P {R['center']['prec']:.0%} "
-                     f"R {R['center']['rec']:.0%}")
+                     f"R {R['center']['rec']:.0%} | point IoU: P {R['piou']['prec']:.0%} R {R['piou']['rec']:.0%}")
         lines.append(f"     class-agnostic recall {len(found)}/{len(Gs)} = {r['agn_rec']:.0%}; part hit {r['part_hit']:.0%}; "
                      f"over-seg {len(over)}/{len(Gc)} = {r['over']:.0%}; under-seg preds {len(under_p)}/{len(cover_p)} = "
                      f"{r['under']:.0%} (GT involved {r['under_gt']:.0%}); fragmented {len(frag)}/{len(Gc)} = {r['frag']:.0%}, "

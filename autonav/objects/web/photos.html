@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>仿真分割照片浏览 __SCENE__</title>
+<style>
+  body { margin: 0; background: #181818; color: #eee; font: 14px system-ui, sans-serif; }
+  #bar { padding: 8px 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: #222; position: sticky; top: 0; }
+  #bar button { padding: 4px 10px; }
+  #wrap { position: relative; display: inline-block; margin: 10px 12px; }
+  #img { max-width: calc(100vw - 360px); max-height: calc(100vh - 80px); display: block; cursor: crosshair; }
+  .pin { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: #f33; border: 2px solid #fff; pointer-events: none; }
+  #main { display: flex; }
+  #side { width: 320px; padding: 10px; box-sizing: border-box; font-size: 13px; }
+  #side li { margin: 2px 0; }
+  .muted { color: #999; }
+  a { color: #9cf; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <button id="prev">← 上一张</button>
+  <span id="pos"></span>
+  <button id="next">下一张 →</button>
+  <label><input type="checkbox" id="ov" checked> 叠加物体/结构</label>
+  <span class="muted">点击图片 = 记一个漏检</span>
+  <button id="exp">导出标注 JSON</button>
+  <button id="imp">导入 JSON</button>
+  <span id="sum" class="muted"></span>
+  <span id="mname"></span>
+  <a id="lnk3d" href="#">→ 3D 物体页</a>
+</div>
+<div id="main">
+  <div id="wrap"><img id="img" alt=""></div>
+  <div id="side">
+    <div><b>本帧可见物体</b></div>
+    <ul id="objs"></ul>
+    <div><b>本帧漏检标记</b>（点 × 删除）</div>
+    <ul id="miss"></ul>
+    <p class="muted">叠加图由离线投影生成：每个像素的融合表面点属于哪个物体/结构（逐像素深度，无需额外遮挡检查）；结构为半透明色块（棕=地面、浅灰=天花板、蓝灰=墙、青=门窗）。</p>
+  </div>
+</div>
+<script src="annot.js"></script>
+<script>
+  var P = null, k = 0;
+  var METHOD = new URLSearchParams(location.search).get("method") || "o3";
+  document.getElementById("mname").textContent = "方法 " + (METHOD === "s2" ? "S2" : "O3");
+  document.getElementById("lnk3d").href = "objects.html?scene=scenes/scene.splat&home=__HOME__&look=__LOOK__&method=" + METHOD;
+  var img = document.getElementById("img"), wrap = document.getElementById("wrap");
+  function show() {
+    var p = P.photos[k];
+    img.src = document.getElementById("ov").checked ? p.overlay : p.plain;
+    document.getElementById("pos").textContent = (k + 1) + " / " + P.photos.length + "（关键帧 #" + p.frame + "）";
+    document.getElementById("objs").innerHTML = p.objects.map(function (t) { return "<li>" + t + "</li>"; }).join("") || '<li class="muted">无</li>';
+    var A = R3DAnnot.data();
+    wrap.querySelectorAll(".pin").forEach(function (e) { e.remove(); });
+    var ul = document.getElementById("miss");
+    ul.innerHTML = "";
+    A.misses.forEach(function (m, idx) {
+      if (m.frame !== p.frame) return;
+      var pin = document.createElement("div");
+      pin.className = "pin"; pin.style.left = (m.x * 100) + "%"; pin.style.top = (m.y * 100) + "%";
+      wrap.appendChild(pin);
+      var li = document.createElement("li");
+      li.innerHTML = (m.name || "(未命名)") + ' <a href="#">×</a>';
+      li.querySelector("a").onclick = function (e) { e.preventDefault(); R3DAnnot.removeMiss(idx); show(); };
+      ul.appendChild(li);
+    });
+    document.getElementById("sum").textContent = R3DAnnot.summary();
+  }
+  img.onclick = function (e) {
+    var r = img.getBoundingClientRect();
+    var x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+    var name = prompt("漏检的物体是什么？（可留空）", "");
+    if (name === null) return;
+    R3DAnnot.addMiss({ frame: P.photos[k].frame, photo: k, x: +x.toFixed(4), y: +y.toFixed(4), name: name });
+    show();
+  };
+  function go(d) { k = (k + d + P.photos.length) % P.photos.length; show(); }
+  document.getElementById("prev").onclick = function () { go(-1); };
+  document.getElementById("next").onclick = function () { go(1); };
+  document.getElementById("ov").onchange = show;
+  document.getElementById("exp").onclick = function () { R3DAnnot.exportJson(); };
+  document.getElementById("imp").onclick = function () { R3DAnnot.importJson(show); };
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "ArrowLeft") go(-1);
+    else if (e.key === "ArrowRight") go(1);
+    else if (e.key === "o") { var c = document.getElementById("ov"); c.checked = !c.checked; show(); }
+  });
+  fetch("photos/" + METHOD + "/photos.json").then(function (r) { return r.json(); }).then(function (d) { P = d; show(); });
+</script>
+</body>
+</html>

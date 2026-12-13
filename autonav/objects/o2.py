@@ -28,7 +28,7 @@ from collections import Counter
 import numpy as np
 
 from autonav.objects.eval_obj import L1_CLASSES, L2_CLASSES, load_gt
-from autonav.objects.l2 import L2, aabb
+from autonav.objects.l2 import L2, aabb, inside_shape, shape_aabb
 from autonav.objects.maskclust import components, label_object
 from autonav.objects.o1 import GROW, complete_shape
 from autonav.objects.scene import Scene
@@ -42,6 +42,9 @@ def main():
     ap.add_argument("--out", default="")
     ap.add_argument("--random_seeds", action="store_true", help="seed ablation: random order instead of scored")
     ap.add_argument("--no_grow", action="store_true")
+    ap.add_argument("--hull", action="store_true", help="O4: item-level hypotheses take the observed convex hull as shape")
+    ap.add_argument("--split", action="store_true", help="O4: split hypotheses holding several stable separate masks")
+    ap.add_argument("--hanging", action="store_true", help="O4: lamps / ceiling lights hanging from one ceiling area -> one")
     a = ap.parse_args()
     sc = Scene(a.scene)
     out = a.out or os.path.join(sc.c["out"], "o2" + ("_rand" if a.random_seeds else ""))
@@ -63,7 +66,8 @@ def main():
     l1_pts = np.unique(np.concatenate([o["pts"] for o in L1o])) if L1o else np.zeros(0, np.int64)
     log(f"L1 from {a.l1}: {len(L1o)} objects, {len(l1_pts)} points")
     info = sc.masks()
-    l2 = L2(sc, keep, l1_pts, lab, N, info, log, random_order=a.random_seeds)
+    l2 = L2(sc, keep, l1_pts, lab, N, info, log, random_order=a.random_seeds, hull_shapes=a.hull,
+            mask_split=a.split, hanging=a.hanging)
     acc, hyps = l2.run()
     # L2 objects: points inside the oriented box
     P = sc.points
@@ -72,24 +76,24 @@ def main():
     block = np.zeros(len(P), bool)
     objs = []
     for h in acc:
-        L = (P - h["c"]) @ h["R"]
-        ins = np.all(np.abs(L) <= h["e"] + 0.02, 1)
-        block |= np.all(np.abs(L) <= h["e"] + 0.05, 1)
+        ins = inside_shape(h, P, 0.02)
+        block |= inside_shape(h, P, 0.05)
         cand = np.where(ins & keep & ~inl1)[0]
         # the object's points: the parts of the box contents connected (3 cm) to what the hypothesis observed - not
         # the neighbours a completed box reaches into (several items on one table top)
         pts = np.concatenate([c_ for c_ in components(P, cand, 0.03) if np.isin(c_, h["obs"]).any()] or [np.zeros(0, np.int64)])
-        lo, hi = aabb(h["c"], h["R"], h["e"])
+        lo, hi = shape_aabb(h)
         objs.append(dict(layer="L2", label=h["concept"], lo=lo, hi=hi, pts=pts, seed=h["seed"], support=h["support"],
                          llr=h["llr"], parts=h.get("parts", []), refit=bool(h.get("refit", False)),
+                         shape="hull" if h.get("hull") is not None else "box", split=bool(h.get("split", False)),
+                         hanging_group=bool(h.get("hanging_group", False)),
                          obb=dict(c=np.round(h["c"], 3).tolist(), yaw=float(np.arctan2(h["R"][1, 0], h["R"][0, 0])),
                                   e=np.round(h["e"], 3).tolist())))
     # L1 vs L2: the volume of an accepted L2 hypothesis is claimed by it - L1 points inside it are given up (a chair
     # seat that view consensus had merged into the dining table)
     inbox = np.zeros(len(P), bool)
     for h in acc:
-        L = (P - h["c"]) @ h["R"]
-        inbox |= np.all(np.abs(L) <= h["e"] + 0.02, 1)
+        inbox |= inside_shape(h, P, 0.02)
     carved = 0
     for o in L1o:
         k = ~inbox[o["pts"]]
@@ -158,7 +162,7 @@ def main():
     np.savez_compressed(os.path.join(out, "objects_points.npz"), **pz)
     H = []
     for h in hyps:
-        H.append({k: (np.round(v, 3).tolist() if isinstance(v, np.ndarray) else v) for k, v in h.items() if not k.startswith("_") and k not in ("part_of", "obs")}
+        H.append({k: (np.round(v, 3).tolist() if isinstance(v, np.ndarray) else v) for k, v in h.items() if not k.startswith("_") and k not in ("part_of", "obs", "hull")}
                  | dict(real=real(h)))
     json.dump(H, open(os.path.join(out, "hypotheses.json"), "w"), indent=0, default=float)
     log(f"{len(js)} objects ({len(l1objs)} L1, {len(acc)} L2) -> {out}; L2 labels {Counter(h['concept'] for h in acc).most_common(12)}")

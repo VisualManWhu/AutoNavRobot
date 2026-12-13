@@ -14,7 +14,9 @@ def row(r, layer):
     x = r[layer]
     c = x["cls"]["iou"]
     return (f"{c['prec']:.0%} ({c['tp']}/{c['n_pred']}) | {c['rec']:.0%} ({c['tps']}/{c['n_seen']}) | "
-            f"{x['cls']['center']['prec']:.0%} / {x['cls']['center']['rec']:.0%} | {x['agn_rec']:.0%} | {x['over']:.0%} | "
+            f"{x['cls']['center']['prec']:.0%} / {x['cls']['center']['rec']:.0%} | "
+            f"{(x['cls'].get('piou') or {}).get('prec', float('nan')):.0%} / {(x['cls'].get('piou') or {}).get('rec', float('nan')):.0%} | "
+            f"{x['agn_rec']:.0%} | {x['over']:.0%} | "
             f"{x['frag']:.0%} | {x['under']:.0%} ({x['n_under_p']}/{x['n_cover_p']}) | {x['part_hit']:.0%}")
 
 
@@ -27,9 +29,9 @@ def main():
     L = []
     for layer in ("L1", "L2"):
         L.append(f"\n### {layer}\n")
-        L.append("| scene | method | #inst | P (IoU>=0.25) | R seen (IoU>=0.25) | P / R centre 1 m | class-agnostic R | over-seg | "
+        L.append("| scene | method | #inst | P (IoU>=0.25) | R seen (IoU>=0.25) | P / R centre 1 m | P / R point IoU | class-agnostic R | over-seg | "
                  "fragmented | under-seg (preds) | part hit |")
-        L.append("|---|---|---|---|---|---|---|---|---|---|---|")
+        L.append("|---|---|---|---|---|---|---|---|---|---|---|---|")
         for s in a.scenes:
             for m in a.methods:
                 p = os.path.join(OUT, s, m, "eval_obj.json")

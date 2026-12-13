@@ -64,6 +64,7 @@ REJECT_LLR, ACCEPT_VIEWS = -3.0, 3
 TAU_POROUS, TAU_SOLID, EPS = 0.7, 0.3, 0.05
 # wall-mounted concepts: per-view detection probability of a present object vs false masks on a bare wall (assumed)
 P_DET, P_FA = 0.3, 0.02
+HANG_R = 1.0  # shades hanging from one ceiling area within 1 m (horizontal) may be one fixture
 
 
 def l2_concepts(sc):
@@ -141,9 +142,86 @@ def render(F: Frames, f, c, R, e, Ti=None):
     return rr + r0, cc + c0, np.maximum(tn[hit], 0.0), tf[hit]
 
 
+def make_hull(X, cam):
+    """convex hull of the observed points, thickened 2 cm away from the camera (a one-view shell is flat);
+    returns dict(A, b, pts) with A x + b <= 0 inside"""
+    from scipy.spatial import ConvexHull
+    d = X - cam
+    d /= np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-6)
+    Xp = np.vstack([X, X + 0.02 * d])
+    try:
+        H = ConvexHull(Xp, qhull_options="QJ")
+    except Exception:
+        return None
+    return dict(A=H.equations[:, :3], b=H.equations[:, 3], pts=Xp[H.vertices])
+
+
+def hull_of(X):
+    from scipy.spatial import ConvexHull
+    try:
+        H = ConvexHull(X, qhull_options="QJ")
+    except Exception:
+        return None
+    return dict(A=H.equations[:, :3], b=H.equations[:, 3], pts=X[H.vertices])
+
+
+def inside_shape(h, P, m=0.02):
+    """bool mask of points P inside the hypothesis shape (hull or oriented box) grown by m"""
+    lo, hi = shape_aabb(h)
+    sel = np.all((P >= lo - m) & (P <= hi + m), 1)
+    out = np.zeros(len(P), bool)
+    idx = np.where(sel)[0]
+    if "hull" in h and h["hull"] is not None:
+        out[idx] = np.all(P[idx] @ h["hull"]["A"].T + h["hull"]["b"] <= m, 1)
+    else:
+        L = (P[idx] - h["c"]) @ h["R"]
+        out[idx] = np.all(np.abs(L) <= h["e"] + m, 1)
+    return out
+
+
+def shape_aabb(h):
+    if "hull" in h and h["hull"] is not None:
+        return h["hull"]["pts"].min(0), h["hull"]["pts"].max(0)
+    return aabb(h["c"], h["R"], h["e"])
+
+
+def render_hull(F: Frames, f, hull, Ti):
+    pc = (Ti[:3, :3] @ hull["pts"].T).T + Ti[:3, 3]
+    if np.all(pc[:, 2] < 0.2) or np.min(np.linalg.norm(pc, axis=1)) > 6.0:
+        return None
+    front = pc[pc[:, 2] > 0.05]
+    if len(front) < len(pc):
+        r0, r1, c0, c1 = 0, F.D.shape[1], 0, F.D.shape[2]
+    else:
+        uu = F.K[0, 0] * front[:, 0] / front[:, 2] + F.K[0, 2]
+        vv = F.K[1, 1] * front[:, 1] / front[:, 2] + F.K[1, 2]
+        c0, c1 = int(max(uu.min() // G, 0)), int(min(uu.max() // G + 1, F.D.shape[2]))
+        r0, r1 = int(max(vv.min() // G, 0)), int(min(vv.max() // G + 1, F.D.shape[1]))
+        if c0 >= c1 or r0 >= r1:
+            return None
+    d = (F.rays[r0:r1, c0:c1] @ F.Rc[f].T).reshape(-1, 3)
+    o = F.cam[f]
+    num = hull["A"] @ o + hull["b"]  # > 0: camera outside that face
+    den = d @ hull["A"].T
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t = -num[None, :] / den
+    tn = np.where(den < 0, t, -np.inf).max(1)
+    tf = np.where(den > 0, t, np.inf).min(1)
+    miss = ((den == 0) & (num[None, :] > 0)).any(1)
+    hit = (tn < tf) & (tf > 0.2) & ~miss
+    if not hit.any():
+        return None
+    k = np.nonzero(hit)[0]
+    w = c1 - c0
+    return k // w + r0, k % w + c0, np.maximum(tn[k], 0.0), tf[k]
+
+
 class L2:
-    def __init__(self, sc: Scene, keep, l1_pts, struct_lab, normals, conc_info, log=print, random_order=False, seed=0):
+    def __init__(self, sc: Scene, keep, l1_pts, struct_lab, normals, conc_info, log=print, random_order=False, seed=0,
+                 hull_shapes=False, mask_split=False, hanging=False):
         self.sc, self.log = sc, log
+        self.hull_shapes, self.mask_split, self.hanging = hull_shapes, mask_split, hanging
+        self.split_stats, self.hang_stats = Counter(), Counter()
         self.F = Frames(sc)
         self.keep = keep
         self.inl1 = np.zeros(len(sc.points), bool)
@@ -315,7 +393,10 @@ class L2:
             c_l[2] += (v["h"][0] / 2 - e[2])
             e[2] = v["h"][0] / 2
         e = np.maximum(e, 0.015)
-        return dict(c=c_l @ R.T, R=R, e=e, support=support, n_obs=len(ids), obs=ids)
+        out = dict(c=c_l @ R.T, R=R, e=e, support=support, n_obs=len(ids), obs=ids)
+        if self.hull_shapes and v.get("level") == "item" and concept not in WALL and concept not in CEIL:
+            out["hull"] = make_hull(X, cam)  # the observed shape itself, no prior completion
+        return out
 
     # ---------------- falsification
     def test(self, h, concept):
@@ -329,7 +410,7 @@ class L2:
         per = []
         wall = concept in WALL
         for f in cand:
-            r = render(F, f, c, R, e, Ti[f])
+            r = render_hull(F, f, h["hull"], Ti[f]) if h.get("hull") is not None else render(F, f, c, R, e, Ti[f])
             if r is None:
                 continue
             rr, cc, tn, tf = r
@@ -342,7 +423,7 @@ class L2:
                 # has passed through the whole volume
                 dz = (F.rays[rr, cc] @ F.Rc[f].T)[:, 2]
                 zo = F.cam[f][2] + D * dz
-                zb = h["c"][2] - e[2]
+                zb = h["hull"]["pts"][:, 2].min() if h.get("hull") is not None else h["c"][2] - e[2]
                 inr &= zo > zb + 0.04
             sup = inr
             vio = ~occ & ~sup
@@ -404,6 +485,8 @@ class L2:
 
     def refit(self, h):
         """shrink to the observed (non-structure, non-L1) points inside the box, keep orientation and support"""
+        if h.get("hull") is not None:
+            return None  # a hull is already the observed shape
         P = self.sc.points
         L = (P - h["c"]) @ h["R"]
         inside = np.all(np.abs(L) <= h["e"] + 0.02, 1) & self.keep & ~self.inl1
@@ -457,6 +540,18 @@ class L2:
                     h2["first"] = dict(status=h["status"], llr=h["llr"])
                     if h2["status"] == "accepted" or h2["llr"] > h["llr"]:
                         h = h2
+            if self.mask_split and h["status"] == "accepted":
+                subs = self.split(h)
+                if subs:
+                    h["status"] = "split"
+                    hyps.append(h)
+                    for u in subs:
+                        hyps.append(u)
+                        if u["status"] == "accepted":
+                            self._new = []
+                            self.compete(u, acc)
+                            hyps.extend(self._new)
+                    continue
             hyps.append(h)
             if h["status"] != "accepted":
                 continue
@@ -467,8 +562,108 @@ class L2:
                  f"({sum(h.get('refit', False) and h['status'] == 'accepted' for h in hyps)} after refit), "
                  f"{sum(h['status'] == 'rejected' for h in hyps)} rejected, {sum(h['status'] == 'insufficient' for h in hyps)} "
                  f"insufficient views, {sum(h['status'] == 'part' for h in hyps)} parts after competition; "
-                 f"{n_explained} seeds explained away")
+                 f"{n_explained} seeds explained away; split {dict(self.split_stats)}; hanging {dict(self.hang_stats)}")
         return [h for h in hyps if h["status"] == "accepted"], hyps
+
+    def split(self, h):
+        """several separate masks inside one hypothesis, stable over views -> one hypothesis per mask group.
+        Points of the hypothesis (connected to its observation) are linked when one mask covers both in some view;
+        masks covering >= 80 % of the hypothesis (whole-group masks) do not link. Split if >= 2 groups of >= 15 % and
+        >= 3 views show >= 2 groups as separate masks; every part is fitted and tested on its own."""
+        P = self.sc.points
+        cand = np.where(inside_shape(h, P) & self.keep & ~self.inl1)[0]
+        comps = [c_ for c_ in components(P, cand, 0.03) if np.isin(c_, h["obs"]).any()]
+        st = self.split_stats
+        st["called"] += 1
+        if not comps:
+            return None
+        ph = np.concatenate(comps)
+        if len(ph) < 30:
+            st["small"] += 1
+            return None
+        # 5 cm cells of the hypothesis; per view the mask label of each cell (masks covering >= 80 % of the cells are
+        # whole-group masks and do not count); two cells are linked when they share a mask in >= half of the views
+        # that see both inside masks (view consensus, so occasional mask bleeding does not glue items together)
+        key = np.floor(P[ph] / 0.05).astype(np.int64)
+        _, cell = np.unique(key, axis=0, return_inverse=True)
+        cell = cell.ravel()
+        nc = cell.max() + 1
+        if nc < 4:
+            st["small"] += 1
+            return None
+        pos = -np.ones(len(P), np.int64)
+        pos[ph] = cell
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.csgraph import connected_components
+        V = []
+        masks_by_view = []
+        for f, _, _ in h.get("_vis", []):
+            px = np.asarray(self.sc.pix[f])
+            lab = self.labels[f]
+            sel = px >= 0
+            sel[sel] = pos[px[sel]] >= 0
+            if not sel.any():
+                continue
+            cs, ms = pos[px[sel]], lab[sel].astype(np.int64)
+            row = np.zeros(nc, np.int64)
+            mv = []
+            for m in np.unique(ms[ms > 0]):
+                cm = np.unique(cs[ms == m])
+                if len(cm) >= 0.8 * nc or len(cm) < 2:
+                    continue
+                row[cm] = m
+                mv.append((f, int(m), cm))
+            if mv:
+                V.append(row)
+                masks_by_view.append(mv)
+        if len(V) < 3:
+            st["no_masks"] += 1
+            return None
+        V = np.array(V)
+        on = (V > 0).astype(np.float32)
+        vis = on.T @ on
+        same = np.zeros((nc, nc), np.float32)
+        for row in V:
+            for m in np.unique(row[row > 0]):
+                x = (row == m).astype(np.float32)
+                same += np.outer(x, x)
+        A = (vis >= 2) & (same >= 0.5 * vis)
+        np.fill_diagonal(A, False)
+        n, labcell = connected_components(coo_matrix(A), directed=False)
+        labc = labcell[cell]
+        big = [k for k in range(n) if (labc == k).sum() >= max(15, 0.15 * len(ph))]
+        if len(big) < 2:
+            st["one_group"] += 1
+            return None
+        split_views = sum(1 for mv in masks_by_view if len({int(np.bincount(labcell[cm]).argmax()) for _, _, cm in mv} & set(big)) >= 2)
+        if split_views < 3:
+            st["few_views"] += 1
+            return None
+        st["split"] += 1
+        subs = []
+        for k in big:
+            pts = ph[labc == k]
+            votes = defaultdict(float)
+            for mv in masks_by_view:
+                for f, m, cm in mv:
+                    if np.bincount(labcell[cm]).argmax() == k:
+                        for c_, sc_ in self.info.get(self.sc.names[f], {}).get(m, {}).get("concepts", {}).items():
+                            votes[c_] += sc_
+            concept = max(votes, key=votes.get) if votes else h["concept"]
+            if concept not in self.concepts:
+                concept = h["concept"]
+            f0 = h["_vis"][0][0]
+            u = self.fit(pts, concept, f0)
+            if u is None:
+                continue
+            u.update(concept=concept, seed=dict(h["seed"], split_of=h["concept"]), split=True)
+            self.test(u, concept)
+            subs.append(u)
+        if not any(u["status"] == "accepted" for u in subs):
+            st["subs_rejected"] += 1
+            return None
+        h["split_views"] = split_views
+        return subs
 
     def explained_frac(self, s):
         f = s["f"]
@@ -478,6 +673,17 @@ class L2:
             return 0.0
         return float(self.explained[f][g].mean())
 
+    def is_hanging(self, h):
+        """bottom above 1.2 m with ceiling straight above (within 0.3 m of its footprint centre)"""
+        lo, hi = shape_aabb(h)
+        if lo[2] < 1.2:
+            return False
+        ce = self.lab == 2
+        c = (lo + hi) / 2
+        P = self.sc.points
+        near = ce & (np.abs(P[:, 0] - c[0]) < 0.3) & (np.abs(P[:, 1] - c[1]) < 0.3) & (P[:, 2] > hi[2])
+        return bool(near.sum() >= 5)
+
     def score_of(self, h):
         return h["support_px"] - 2 * h["viol_px"] if h["concept"] not in WALL else h["sup_views"] * 100
 
@@ -485,13 +691,14 @@ class L2:
         for f, rr, cc in h.get("_vis", []):
             self.explained[f, rr, cc] = True
 
-    def union(self, h, o):
-        """one box for two same-concept hypotheses, if it still fits the concept's size prior (+0.1 m)"""
+    def union(self, h, o, group=False):
+        """one shape for two same-concept hypotheses, if it still fits the concept's size prior (+0.1 m);
+        group=True (hanging from one ceiling point): no size prior"""
         C = np.vstack([obb_corners(h["c"], h["R"], h["e"]), obb_corners(o["c"], o["R"], o["e"])])
         L = C @ h["R"]
         lo, hi = L.min(0), L.max(0)
         v = self.sc.vocab.get(h["concept"])
-        if v is None or max(hi[:2] - lo[:2]) > v["l"][1] + 0.1 or hi[2] - lo[2] > v["h"][1] + 0.1:
+        if v is None or (not group and (max(hi[:2] - lo[:2]) > v["l"][1] + 0.1 or hi[2] - lo[2] > v["h"][1] + 0.1)):
             return None
         if h["concept"] not in POROUS:  # solid objects: one object only if the observed parts touch (5 cm)
             d, _ = cKDTree(self.sc.points[o["obs"]]).query(self.sc.points[h["obs"]], k=1, distance_upper_bound=0.05)
@@ -499,6 +706,10 @@ class L2:
                 return None
         u = dict(c=h["R"] @ ((lo + hi) / 2), R=h["R"], e=(hi - lo) / 2, support=h["support"], n_obs=h["n_obs"] + o["n_obs"],
                  concept=h["concept"], seed=o["seed"], union=True, obs=np.union1d(h["obs"], o["obs"]))
+        if h.get("hull") is not None and o.get("hull") is not None:
+            u["hull"] = hull_of(np.vstack([h["hull"]["pts"], o["hull"]["pts"]]))
+        if group:
+            u["hanging_group"] = True
         self.test(u, h["concept"])
         return u if u["status"] == "accepted" else None
 
@@ -508,9 +719,15 @@ class L2:
             if o["status"] != "accepted" or o["concept"] != h["concept"] or h["concept"] in WALL:
                 continue
             v = self.sc.vocab.get(h["concept"])
-            if v is None or np.linalg.norm(h["c"] - o["c"]) > v["l"][1]:
+            group = (self.hanging and h["concept"] in ("lamp", "ceiling light") and self.is_hanging(h) and self.is_hanging(o)
+                     and np.linalg.norm((h["c"] - o["c"])[:2]) <= HANG_R)
+            if self.hanging and h["concept"] in ("lamp", "ceiling light"):
+                self.hang_stats["pairs"] += 1
+                self.hang_stats["h_hanging"] += self.is_hanging(h)
+                self.hang_stats["group"] += bool(group)
+            if v is None or (np.linalg.norm(h["c"] - o["c"]) > v["l"][1] and not group):
                 continue
-            u = self.union(h, o)
+            u = self.union(h, o, group=group)
             if u is not None and self.score_of(u) >= max(self.score_of(h), self.score_of(o)):
                 o["status"] = "part"
                 h["status"] = "part"
@@ -520,11 +737,11 @@ class L2:
                 self._new.append(u)
                 h = u
                 break
-        bh = aabb(h["c"], h["R"], h["e"])
+        bh = shape_aabb(h)
         for o in acc:
             if o["status"] != "accepted":
                 continue
-            iou, cont = iou_aabb(bh, aabb(o["c"], o["R"], o["e"]))
+            iou, cont = iou_aabb(bh, shape_aabb(o))
             if iou >= 0.15 or cont >= 0.5:
                 if self.score_of(h) > self.score_of(o):
                     o["status"] = "part"

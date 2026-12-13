@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>仿真分割人工判读 __SCENE__</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #111; }
+    /* position:fixed is required: on Android WebView (Pixel 10 Pro, WebView 156) an in-flow
+       canvas is never composited to the screen (stays black) although it renders fine. */
+    canvas { position: fixed; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; }
+    /* 漫游 (free-fly) overlay: a toggle button and two joysticks, all above the canvas. */
+    #roam-toggle {
+      position: fixed; top: 56px; right: 12px; z-index: 2; /* the app's objects chip owns the corner */
+      padding: 6px 14px; border-radius: 999px; font: 14px system-ui, sans-serif; color: #fff;
+      background: rgba(255, 255, 255, 0.18); border: 1px solid rgba(255, 255, 255, 0.6);
+      touch-action: none; -webkit-tap-highlight-color: transparent; user-select: none;
+    }
+    .stick {
+      position: fixed; bottom: 28px; z-index: 2; width: 140px; height: 140px; border-radius: 50%;
+      background: rgba(255, 255, 255, 0.08); border: 1.5px solid rgba(255, 255, 255, 0.5);
+      touch-action: none; user-select: none;
+    }
+    #stick-move { left: 28px; }
+    #stick-look { right: 28px; }
+    /* Height rail: one-axis stick beside the move stick (left thumb reaches both). */
+    #stick-climb { left: 188px; width: 56px; height: 140px; border-radius: 28px; }
+    #stick-climb .knob { width: 44px; height: 44px; margin: -22px 0 0 -22px; }
+    .knob {
+      position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px;
+      border-radius: 50%; background: rgba(255, 255, 255, 0.75); pointer-events: none;
+    }
+    body:not(.roam) .stick { display: none; }
+
+    #panel { position: fixed; top: 0; left: 0; bottom: 0; width: 290px; z-index: 3; overflow-y: auto;
+      background: rgba(20,20,20,0.86); color: #eee; font: 13px system-ui, sans-serif; padding: 10px; box-sizing: border-box; }
+    #panel h2 { font-size: 15px; margin: 4px 0 6px; }
+    #panel .row { padding: 5px 6px; border-radius: 4px; cursor: pointer; display: flex; gap: 6px; align-items: center; }
+    #panel .row:hover { background: rgba(255,255,255,0.12); }
+    #panel .row.sel { background: rgba(80,140,255,0.35); }
+    #panel .sw { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+    #panel .meta { color: #aaa; font-size: 11px; margin-left: auto; white-space: nowrap; }
+    #panel button { margin: 2px 4px 6px 0; padding: 4px 8px; }
+    #status { color: #9cf; margin: 4px 0 8px; }
+    #card { position: fixed; right: 0; top: 0; bottom: 0; width: 420px; z-index: 3; overflow-y: auto; display: none;
+      background: rgba(20,20,20,0.92); color: #eee; font: 13px system-ui, sans-serif; padding: 10px; box-sizing: border-box; }
+    #card img { width: 100%; margin: 4px 0; border-radius: 3px; }
+    #card .x { float: right; cursor: pointer; }
+    #panel .v { font-size: 11px; padding: 1px 5px; margin: 0 0 0 2px; }
+    #panel .row.ok { border-left: 3px solid #3c6; } #panel .row.wrong { border-left: 3px solid #e44; }
+    #panel a { color: #9cf; }
+  </style>
+</head>
+<body>
+  <button id="roam-toggle" type="button" hidden>漫游</button>
+  <div id="stick-move" class="stick"><div class="knob"></div></div>
+  <div id="stick-climb" class="stick"><div class="knob"></div></div>
+  <div id="stick-look" class="stick"><div class="knob"></div></div>
+  <!-- Runs before the bundle: if viewer.js fails to load/parse or anything throws outside
+       boot()'s try, the app still gets exactly one onError instead of spinning forever. -->
+  <script>
+    (function () {
+      var reported = false;
+      window.__r3dReport = function (kind, arg) {
+        if (reported) return;
+        reported = true;
+        var a = window.Android;
+        if (!a) return;
+        if (kind === "loaded") a.onLoaded(arg); else a.onError(arg);
+      };
+      function fail(e) {
+        if (window.console) console.error("viewer error", e && (e.error || e.reason || e.message || e));
+        window.__r3dReport("error", "场景文件加载失败");
+      }
+      // capture=true also sees <script> resource load failures, which don't bubble.
+      window.addEventListener("error", fail, true);
+      window.addEventListener("unhandledrejection", fail);
+    })();
+  </script>
+  <div id="panel">
+    <h2>仿真分割人工判读 · __SCENE__ · <span id="mname"></span></h2>
+    <div style="margin:0 0 6px">方法：<a id="m-o3" href="#">O3（默认）</a> · <a id="m-s2" href="#">S2（对照）</a></div>
+    <div id="status">加载场景中…（约 16 MB）</div>
+    <button id="btn-color" type="button">按类别着色全部物体</button>
+    <button id="btn-clear" type="button">取消高亮</button>
+    <label style="display:block;margin:2px 0 6px"><input type="checkbox" id="chk-boxes"> 3D 包围盒 + 标签（最近 40 个，8 m 内）</label>
+    <label style="display:block;margin:2px 0 6px"><input type="checkbox" id="chk-gt"> 显示真值匹配（判读时建议关闭）</label>
+    <div><button id="btn-exp" type="button">导出标注 JSON</button><button id="btn-imp" type="button">导入 JSON</button></div>
+    <div id="asum" style="color:#aaa;margin:2px 0 6px"></div>
+    <div><a id="lnk-photos" href="photos.html">→ 照片浏览（叠加 + 记漏检）</a></div>
+    <h2>结构</h2>
+    <div id="slist"></div>
+    <h2>物体</h2>
+    <div id="list"></div>
+  </div>
+  <div id="card"></div>
+  <script src="annot.js"></script>
+  <script src="boxes.js"></script>
+  <script>
+    // Browser stand-in for the app's Android bridge: once the scene is up, load the per-splat object ids.
+    (function () {
+      var colored = false, objs = [], pal = {};
+      var params = new URLSearchParams(location.search);
+      var base = params.get("scene");
+      var coloredUrl = base;  // no class-coloured scene file here: the button only re-loads the scene
+      var METHOD = params.get("method") || "o3";
+      var OD = "objects/" + METHOD + "/";
+      var showGt = false;
+      document.getElementById("mname").textContent = METHOD === "s2" ? "S2" : "O3";
+      function relink(m) { var q = new URLSearchParams(location.search); q.set("method", m); return "objects.html?" + q.toString(); }
+      document.getElementById("m-o3").href = relink("o3");
+      document.getElementById("m-s2").href = relink("s2");
+      document.getElementById("lnk-photos").href = "photos.html?method=" + METHOD;
+      function status(t) { document.getElementById("status").textContent = t; }
+      var structs = [];
+      function render() {
+        fill("list", objs, false);
+        fill("slist", structs, true);
+        document.getElementById("asum").textContent = R3DAnnot.summary();
+      }
+      var cards = {}, newIds = {};
+      function showCard(o, isStruct) {
+        var c = document.getElementById("card");
+        var imgs = (cards[String(o.id)] || []).map(function (x) {
+          return '<img src="' + x.file + '" title="关键帧 #' + x.frame + '"><div style="color:#aaa">关键帧 #' + x.frame + "，可见点 " + x.visible_points + "</div>";
+        }).join("") || '<p style="color:#aaa">没有能看清它的关键帧</p>';
+        var sz = (o.size || []).map(function (v) { return v.toFixed(2); }).join(" × ");
+        c.innerHTML = '<span class="x" id="cx">✕</span><h3 style="margin:2px 0">#' + o.id + " " + (o.label_zh || "") + " " + o.label + "</h3>" +
+          "<div>层 " + (o.layer || "-") + " · 尺寸 " + sz + " m · " + (isStruct ? o.gaussian_count + " 个高斯" : (o.views ? o.views + " 个关键帧（掩码）" : o.gaussian_count + " 个高斯")) +
+          (o.support && o.support !== "none" ? " · 支撑 " + o.support : "") + "</div>" +
+          (showGt ? '<div style="color:#fc6;margin:4px 0">真值最佳匹配：' + (o.gt ? o.gt.label + "（框 IoU " + o.gt.iou + "）" : "无") + "</div>" : "") +
+          '<div style="color:#aaa;margin:4px 0">黄色轮廓：该物体的融合表面点在这一关键帧里可见的像素（逐像素深度，已去掉被遮挡部分）。</div>' + imgs;
+        c.style.display = "block";
+        document.getElementById("cx").onclick = function () { c.style.display = "none"; };
+      }
+      function fill(listId, items, isStruct) {
+        var list = document.getElementById(listId);
+        list.innerHTML = "";
+        items.forEach(function (o) {
+          var d = document.createElement("div");
+          d.className = "row"; d.dataset.id = o.id;
+          var sz = (o.size || []).map(function (v) { return v.toFixed(2); }).join("×");
+          var ann = R3DAnnot.data().objects[String(o.id)];
+          if (ann) d.classList.add(ann.verdict);
+          var col = isStruct ? (pal["结构:" + o.label] || "#aaa") : (pal[o.label] || "#888");
+          var meta = isStruct ? (sz + " m · " + o.gaussian_count + " 高斯")
+                              : ((o.layer || "") + " · " + sz + " m" + (showGt && o.gt ? " · 真值 " + o.gt.label : ""));
+          d.innerHTML = '<span class="sw" style="background:' + col + '"></span>' +
+            '<span>' + (newIds[o.id] ? '<b style="color:#fc6">新</b> ' : "") + o.id + " " + (o.label_zh || o.label) + (ann && ann.correct ? " → " + ann.correct : "") + '</span><span class="meta">' + meta + "</span>" +
+            '<button class="v vok" title="正确">对</button><button class="v vwrong" title="错误，可填正确类别">错</button>';
+          d.querySelector(".vok").onclick = function (e) { e.stopPropagation(); R3DAnnot.setVerdict(o.id, "ok"); render(); };
+          d.querySelector(".vwrong").onclick = function (e) {
+            e.stopPropagation();
+            var c = prompt("正确类别是什么？（不是物体可写“无”，可留空）", "");
+            if (c === null) return;
+            R3DAnnot.setVerdict(o.id, "wrong", c); render();
+          };
+          d.onclick = function () {
+            document.querySelectorAll("#panel .row.sel").forEach(function (e) { e.classList.remove("sel"); });
+            d.classList.add("sel");
+            showCard(o, isStruct);
+            window.R3DBoxes.select(o.id);
+            if (isStruct) {  // room-sized: highlight only, no fly
+              window.highlightObject(o.id);
+              return;
+            }
+            window.flyToObject(o.id, { x: o.center[0], y: o.center[1], z: o.center[2] },
+              { x: o.bbox.min[0], y: o.bbox.min[1], z: o.bbox.min[2] }, { x: o.bbox.max[0], y: o.bbox.max[1], z: o.bbox.max[2] });
+          };
+          list.appendChild(d);
+        });
+      }
+      function afterScene() {
+        return window.loadObjects(OD + "objects.bin").then(function (n) {
+          status((colored ? "按类别着色 · " : "") + n + " 个物体 id 已加载；点击列表飞过去并高亮");
+        });
+      }
+      window.Android = {
+        onLoaded: function (count) {
+          status("场景已加载（" + count + " 个高斯），加载物体…");
+          Promise.all([fetch(OD + "objects.json").then(function (r) { return r.json(); }),
+                       fetch(OD + "palette.json").then(function (r) { return r.json(); }),
+                       fetch(OD + "cards.json").then(function (r) { return r.json(); }).catch(function () { return {}; }),
+                       Promise.resolve([])])
+            .then(function (a) {
+              pal = a[1]; cards = a[2]; newIds = {}; (a[3] || []).forEach(function (i) { newIds[i] = true; });
+              structs = a[0].objects.filter(function (o) { return o.level === "structure"; })
+                .sort(function (x, y) { return x.label < y.label ? -1 : x.label > y.label ? 1 : x.id - y.id; });
+              objs = a[0].objects.filter(function (o) { return o.level !== "structure"; })
+                .sort(function (x, y) { return x.label < y.label ? -1 : x.label > y.label ? 1 : x.id - y.id; });
+              render();
+              window.R3DBoxes.set(objs, pal);
+              return afterScene();
+            }).catch(function (e) { status("物体加载失败：" + e); });
+        },
+        onError: function (msg) { status("出错：" + msg); },
+        onRoam: function () {}
+      };
+      document.getElementById("btn-color").onclick = function () {
+        colored = !colored;
+        this.textContent = colored ? "恢复原始颜色" : "按类别着色全部物体";
+        status("切换场景中…");
+        window.loadScene(colored ? coloredUrl : base).then(afterScene).catch(function (e) { status("出错：" + e); });
+      };
+      document.getElementById("chk-boxes").onchange = function () { window.R3DBoxes.toggle(this.checked); };
+      document.getElementById("chk-gt").onchange = function () { showGt = this.checked; render(); };
+      document.getElementById("btn-exp").onclick = function () { R3DAnnot.exportJson(); };
+      document.getElementById("btn-imp").onclick = function () { R3DAnnot.importJson(render); };
+      document.getElementById("btn-clear").onclick = function () {
+        document.querySelectorAll("#panel .row.sel").forEach(function (e) { e.classList.remove("sel"); });
+        window.highlightObject(0);
+      };
+    })();
+  </script>
+  <script>
+    // Optional SH scene for rendering: ?sh=<.spz or .ply> (same Gaussians and order as ?scene=, which still
+    // supplies the bounds and the colours used for object highlighting).
+    window.__r3dShUrl = function (url) {
+      var q = new URLSearchParams(location.search);
+      return url === q.get("scene") ? q.get("sh") : null;
+    };
+  </script>
+  <!-- Bundled three.js + Spark, copied unchanged from the iPhone check pages (no network). -->
+  <script type="module" src="viewer.js"></script>
+</body>
+</html>
