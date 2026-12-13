@@ -18,7 +18,7 @@ if [ "$MEM" = "topic" ]; then
     --pipeline ${PERCEPTION_PIPELINE:-precise} --fusion ${PERCEPTION_FUSION:-relaxed} ${MEMORY_INIT:+--memory_init $MEMORY_INIT} --no_video >"$OUT/perception.log" 2>&1 & PPID_=$!
   until grep -q "detector ready" "$OUT/perception.log" 2>/dev/null; do grep -q Traceback "$OUT/perception.log" && break; sleep 3; done
 fi
-sg docker -c "docker exec --user $(id -u):$(id -g) -e HOME=/tmp -w /ws autonav-nav2 bash -c 'source /opt/ros/jazzy/setup.bash && python3 -m autonav.semantic_nav.runner --tasks ${TASKS:-config/semnav_$SCENE.json} --memory $MEM ${EXPLORE:+--explore} ${TIME_LIMIT:+--time_limit $TIME_LIMIT} --log $REL/runs.json'" >"$OUT/runner.log" 2>&1
+sg docker -c "docker exec --user $(id -u):$(id -g) -e HOME=/tmp -w /ws autonav-nav2 bash -c 'source /opt/ros/jazzy/setup.bash && python3 -m autonav.semantic_nav.runner --tasks ${TASKS:-config/semnav_$SCENE.json} --memory $MEM ${EXPLORE:+--explore} ${SAFE_EXPLORE:+--safe_explore} ${TIME_LIMIT:+--time_limit $TIME_LIMIT} --log $REL/runs.json'" >"$OUT/runner.log" 2>&1
 [ -n "${PPID_:-}" ] && kill $PPID_
 scripts/sim_stop.sh
 .venv/bin/python -m autonav.semantic_nav.evaluate --tasks ${TASKS:-config/semnav_$SCENE.json} --runs $REL/runs.json ${TIME_LIMIT:+--time_limit $TIME_LIMIT} | tee "$OUT/summary.txt"

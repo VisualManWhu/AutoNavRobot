@@ -38,6 +38,7 @@ class SemNavRunner(PointNavRunner):
             self.mem_gt = [dict(id=str(l["id"]), label=max(l["class_votes"], key=l["class_votes"].get), center=l["center"],
                                 extent=l["extent"], state=l.get("state", "CONFIRMED")) for l in mem["landmarks"]]
         self.explore = a.explore
+        self.safe_explore = a.safe_explore
         self.seen = None  # camera coverage on the map grid (for exploration when the memory has no answer)
         self._cov_t = -1e9
         self.explored = []  # exploration targets already tried (reached or not) - never chosen again
@@ -97,14 +98,14 @@ class SemNavRunner(PointNavRunner):
         cands = [c for c in cands if all(math.hypot(c[1] - bx, c[2] - by) > 1.0 for bx, by in self.explored)]
         cands.sort(reverse=True)
         for _, x, y, gain in cands[:8]:
-            g = self.safe_goal(x, y, p, radius=0.5, max_cost=20)  # open spots only (falls when spinning in tight places)
+            g = self.safe_goal(x, y, p, radius=0.5, max_cost=20 if self.safe_explore else 40)  # (safe: open spots only)
             if g is None or self.plan_length(*g) is None:
                 continue
             self.explored.append((x, y))
             self.log_state("exploring")
             self.rec["tries"].append(dict(explore=[round(g[0], 2), round(g[1], 2)], gain=int(gain)))
             self.go(g[0], g[1], math.atan2(g[1] - p[1], g[0] - p[0]), timeout=timeout)
-            if self.clear_around(0.5):
+            if not self.safe_explore or self.clear_around(0.5):
                 self.do_spin()  # look around: the perception node updates the memory
             else:
                 self.rec["tries"].append(dict(spin_skipped="obstacle within 0.5 m"))
@@ -273,6 +274,7 @@ def main():
     ap.add_argument("--memory", default="gt", help="gt | topic | file:<SemanticMap3D json in the map frame>")
     ap.add_argument("--explore", action="store_true", help="explore unseen areas when the memory has no usable candidate")
     ap.add_argument("--time_limit", type=float, default=0, help="override the tasks' time limit (s)")
+    ap.add_argument("--safe_explore", action="store_true", help="open exploration targets only, no spin near obstacles")
     ap.add_argument("--max_time", type=float, default=0)
     ap.add_argument("--min_size", type=int, default=8)
     a = ap.parse_args()
