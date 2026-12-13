@@ -2,7 +2,8 @@
 """Diagnosis: why are the simulation scores far below the iPhone ones (82-96 %)?
 
   iphone   - the iPhone-style score: every *labelled prediction* (fragments included) counts as correct when most of
-             its points (>= 50 %) lie inside one GT box (+5 cm) whose label is the same or a synonymous category (SYN);
+             its points (>= 50 %) lie inside the GT boxes (+5 cm) of the same or a synonymous category (SYN), so a
+             pillow inside a sofa box is judged by the pillow box; wrong class: >= 50 % inside one other GT box;
              no IoU, no recall. Reported per prediction, with the split correct / wrong class / not inside a GT box.
   gtmasks  - input ceiling: per keyframe, GT 2D instance masks from the dataset's instance boxes (each pixel's scene
              point -> the smallest non-structural GT box containing it, label -> vocabulary concept via REV), written
@@ -92,17 +93,24 @@ def iphone(scenes, methods):
                 if len(ids) == 0:
                     continue
                 X = sc.points[ids]
-                best, bn = None, 0
+                syn = SYN.get(c, {c})
+                in_syn = np.zeros(len(X), bool)
+                best_other = 0
                 for g in nonstruct:
-                    n = int(in_box(X, g["lo"], g["hi"], 0.05).sum())
-                    if n > bn:
-                        best, bn = g, n
-                if best is None or bn < 0.5 * len(ids):
-                    k = "not_in_gt"
-                elif best["label"].strip().lower() in SYN.get(c, {c}):
+                    inb = in_box(X, g["lo"], g["hi"], 0.05)
+                    if g["label"].strip().lower() in syn:
+                        in_syn |= inb
+                    else:
+                        best_other = max(best_other, int(inb.sum()))
+                # like a person looking at it: correct when it sits on an object of its (or a synonymous) category -
+                # most of its points inside the union of such GT boxes; small things inside big boxes (a pillow on a
+                # sofa) are judged by the small box
+                if in_syn.mean() >= 0.5:
                     k = "correct"
-                else:
+                elif best_other >= 0.5 * len(ids):
                     k = "wrong_class"
+                else:
+                    k = "not_in_gt"
                 cnt[k] += 1
                 per_c[c][k] += 1
             n = sum(cnt.values())

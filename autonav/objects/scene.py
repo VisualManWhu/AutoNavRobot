@@ -36,6 +36,9 @@ SCENES = {
                   sam3="outputs/objects/handheld/0013/sam3", s2="outputs/objects/handheld/0013/s2/objects.json",
                   m2="outputs/m2/840910"),
 }
+# input ceiling: the same keyframes with GT 2D instance masks (autonav/objects/diag.py gtmasks) instead of SAM 3
+for _k in ("0016", "0013", "0016h", "0013h"):
+    SCENES[_k + "g"] = dict(SCENES[_k], sam3=f"outputs/objects/gtmask/{_k}")
 
 
 def cfg(scene):
