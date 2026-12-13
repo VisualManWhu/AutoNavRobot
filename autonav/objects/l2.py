@@ -703,7 +703,8 @@ class L2:
         v = self.sc.vocab.get(h["concept"])
         if v is None or (not group and (max(hi[:2] - lo[:2]) > v["l"][1] + 0.1 or hi[2] - lo[2] > v["h"][1] + 0.1)):
             return None
-        if h["concept"] not in POROUS:  # solid objects: one object only if the observed parts touch (5 cm)
+        if h["concept"] not in ("lamp", "ceiling light", "floor lamp"):  # only the shades of one light fixture
+            # may join without touching; everything else (plants side by side on a shelf too) needs touching parts
             d, _ = cKDTree(self.sc.points[o["obs"]]).query(self.sc.points[h["obs"]], k=1, distance_upper_bound=0.05)
             if not np.isfinite(d).any():
                 return None
