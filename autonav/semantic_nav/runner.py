@@ -40,6 +40,7 @@ class SemNavRunner(PointNavRunner):
         self.explore = a.explore
         self.seen = None  # camera coverage on the map grid (for exploration when the memory has no answer)
         self._cov_t = -1e9
+        self.explored = []  # exploration targets already tried (reached or not) - never chosen again
         if a.memory == "topic":
             self.create_subscription(String, "/semantic_memory", lambda m: setattr(self, "memory", json.loads(m.data)), 10)
 
@@ -93,11 +94,13 @@ class SemNavRunner(PointNavRunner):
                     continue
                 x, y = ox + (c + 0.5) * res, oy + (r + 0.5) * res
                 cands.append((gain / (1.0 + math.hypot(x - p[0], y - p[1])), x, y, gain))
+        cands = [c for c in cands if all(math.hypot(c[1] - bx, c[2] - by) > 1.0 for bx, by in self.explored)]
         cands.sort(reverse=True)
         for _, x, y, gain in cands[:8]:
             g = self.safe_goal(x, y, p, radius=0.5, max_cost=40)
             if g is None or self.plan_length(*g) is None:
                 continue
+            self.explored.append((x, y))
             self.log_state("exploring")
             self.rec["tries"].append(dict(explore=[round(g[0], 2), round(g[1], 2)], gain=int(gain)))
             self.go(g[0], g[1], math.atan2(g[1] - p[1], g[0] - p[0]), timeout=timeout)

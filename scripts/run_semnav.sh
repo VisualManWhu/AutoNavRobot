@@ -15,14 +15,14 @@ MAP_YAML=/ws/data/pointnav/$SCENE/map.yaml scripts/nav2_up.sh >"$OUT/nav2.log" 2
 until grep -q "lifecycle_manager_navigation.*Managed nodes are active" "$OUT/nav2.log" 2>/dev/null; do sleep 2; done
 if [ "$MEM" = "topic" ]; then
   .venv/bin/python -m autonav.ros.perception_node --out "$OUT/perception" --frame map --rate ${PERCEPTION_RATE:-1.0} \
-    --pipeline ${PERCEPTION_PIPELINE:-precise} ${MEMORY_INIT:+--memory_init $MEMORY_INIT} --no_video >"$OUT/perception.log" 2>&1 & PPID_=$!
+    --pipeline ${PERCEPTION_PIPELINE:-precise} --fusion ${PERCEPTION_FUSION:-relaxed} ${MEMORY_INIT:+--memory_init $MEMORY_INIT} --no_video >"$OUT/perception.log" 2>&1 & PPID_=$!
   until grep -q "detector ready" "$OUT/perception.log" 2>/dev/null; do grep -q Traceback "$OUT/perception.log" && break; sleep 3; done
 fi
-sg docker -c "docker exec --user $(id -u):$(id -g) -e HOME=/tmp -w /ws autonav-nav2 bash -c 'source /opt/ros/jazzy/setup.bash && python3 -m autonav.semantic_nav.runner --tasks config/semnav_$SCENE.json --memory $MEM ${EXPLORE:+--explore} ${TIME_LIMIT:+--time_limit $TIME_LIMIT} --log $REL/runs.json'" >"$OUT/runner.log" 2>&1
+sg docker -c "docker exec --user $(id -u):$(id -g) -e HOME=/tmp -w /ws autonav-nav2 bash -c 'source /opt/ros/jazzy/setup.bash && python3 -m autonav.semantic_nav.runner --tasks ${TASKS:-config/semnav_$SCENE.json} --memory $MEM ${EXPLORE:+--explore} ${TIME_LIMIT:+--time_limit $TIME_LIMIT} --log $REL/runs.json'" >"$OUT/runner.log" 2>&1
 [ -n "${PPID_:-}" ] && kill $PPID_
 scripts/sim_stop.sh
-.venv/bin/python -m autonav.semantic_nav.evaluate --tasks config/semnav_$SCENE.json --runs $REL/runs.json ${TIME_LIMIT:+--time_limit $TIME_LIMIT} | tee "$OUT/summary.txt"
-.venv/bin/python -m autonav.semantic_nav.evaluate --tasks config/semnav_$SCENE.json --runs $REL/runs.json ${TIME_LIMIT:+--time_limit $TIME_LIMIT} --strict > "$OUT/summary_strict.txt"
+.venv/bin/python -m autonav.semantic_nav.evaluate --tasks ${TASKS:-config/semnav_$SCENE.json} --runs $REL/runs.json ${TIME_LIMIT:+--time_limit $TIME_LIMIT} | tee "$OUT/summary.txt"
+.venv/bin/python -m autonav.semantic_nav.evaluate --tasks ${TASKS:-config/semnav_$SCENE.json} --runs $REL/runs.json ${TIME_LIMIT:+--time_limit $TIME_LIMIT} --strict > "$OUT/summary_strict.txt"
 .venv/bin/python - <<PY
 from autonav.pointnav import evaluate as E
 import json, os

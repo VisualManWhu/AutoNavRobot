@@ -61,7 +61,10 @@ class PerceptionNode(Node):
         else:
             self.det = GroundingDinoDetector(box_thr=a.box_thr)
         self.get_logger().info(f"detector ready, prompt: {self.det.prompt}")
-        self.mem = SemanticMap3D.load(a.memory_init) if a.memory_init else SemanticMap3D()
+        from autonav.memory.semantic_map3d import FusionConfig
+        cfg = FusionConfig(confirm_min_obs=2, confirm_min_viewpoints=1, miss_prune=20, miss_demote=1000,
+                           tentative_stale_sec=1e9) if a.fusion == "relaxed" else FusionConfig()
+        self.mem = SemanticMap3D.load(a.memory_init, cfg) if a.memory_init else SemanticMap3D(cfg)
         self.tf = Buffer()
         self.tfl = TransformListener(self.tf, self)
         self.K = None
@@ -256,6 +259,8 @@ def main():
     p.add_argument("--no_video", dest="video", action="store_false")
     p.add_argument("--memory_init", default=None, help="start from a saved memory.json (e.g. after exploration)")
     p.add_argument("--pipeline", default="m2", choices=["m2", "precise"])
+    p.add_argument("--fusion", default="default", choices=["default", "relaxed"],
+                   help="relaxed: confirm after 2 observations from 1 view, prune after 20 misses, never demote / expire")
     p.add_argument("--frame", default="map", help="memory frame (scene world frame); 'world' when SLAM owns 'map'")
     a = p.parse_args()
     rclpy.init()
