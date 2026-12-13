@@ -2,8 +2,8 @@
 # Semantic-instruction navigation run on one scene (default stack: exact collision, L1 band 0.42 m, default Nav2):
 #   MEMORY=gt|topic scripts/run_semnav.sh 0016_840873
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-IGS="${1:-0016_840873}"; SCENE="${IGS##*_}"; MEM="${MEMORY:-gt}"
-OUT="$ROOT/outputs/semnav/${SCENE}_${MEM}${TAG:-}"; REL="outputs/semnav/${SCENE}_${MEM}${TAG:-}"
+IGS="${1:-0016_840873}"; SCENE="${IGS##*_}"; MEM="${MEMORY:-gt}"; MEMNAME="${MEMORY_NAME:-$MEM}"
+OUT="$ROOT/outputs/semnav/${SCENE}_${MEMNAME}${TAG:-}"; REL="outputs/semnav/${SCENE}_${MEMNAME}${TAG:-}"
 mkdir -p "$OUT"; cd "$ROOT"
 source /opt/ros/jazzy/setup.bash
 source "$(dirname "$0")/ros_env.sh"

@@ -32,6 +32,10 @@ class SemNavRunner(PointNavRunner):
         super().__init__(a)
         self.mem_gt = None
         self.memory = None
+        if a.memory.startswith("file:"):
+            mem = json.load(open(a.memory[5:]))
+            self.mem_gt = [dict(id=str(l["id"]), label=max(l["class_votes"], key=l["class_votes"].get), center=l["center"],
+                                extent=l["extent"], state=l.get("state", "CONFIRMED")) for l in mem["landmarks"]]
         if a.memory == "topic":
             self.create_subscription(String, "/semantic_memory", lambda m: setattr(self, "memory", json.loads(m.data)), 10)
 
@@ -42,13 +46,21 @@ class SemNavRunner(PointNavRunner):
 
     def candidates(self, cls, anchor):
         L = [l for l in self.landmarks() if l["label"] == cls]
+        L.sort(key=lambda l: l.get("state") != "CONFIRMED")
         if anchor:
             A = [l for l in self.landmarks() if l["label"] == anchor]
             L = [l for l in L if any(math.hypot(l["center"][0] - b["center"][0], l["center"][1] - b["center"][1]) < RELATION_M
                                      for b in A)]
         p = self.pose()
         L.sort(key=lambda l: math.hypot(l["center"][0] - p[0], l["center"][1] - p[1]) if p else 0)
-        return L
+        # re-rank the nearest few by the planned path to a reachable viewpoint (unreachable ones last)
+        head, tail = L[:5], L[5:]
+        scored = []
+        for l in head:
+            vp = self.viewpoint(l)
+            scored.append((vp[3] if vp else 1e9, l))
+        scored.sort(key=lambda z: z[0])
+        return [l for _, l in scored] + tail
 
     def viewpoint(self, lm):
         """map point next to the footprint (0.5-0.9 m outside it) on the robot's side first, facing the object."""
@@ -137,7 +149,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--tasks", required=True)
     ap.add_argument("--log", required=True)
-    ap.add_argument("--memory", default="gt", choices=["gt", "topic"])
+    ap.add_argument("--memory", default="gt", help="gt | topic | file:<SemanticMap3D json in the map frame>")
     ap.add_argument("--max_time", type=float, default=0)
     ap.add_argument("--min_size", type=int, default=8)
     a = ap.parse_args()

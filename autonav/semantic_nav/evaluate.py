@@ -24,7 +24,7 @@ from PIL import Image
 from autonav.semantic_nav.instruction import parse_instruction
 from autonav.semantic_nav.tasks import footprint_dist
 
-REACH, FACE_DEG, NEAR = 1.0, 45.0, 0.3
+REACH, REACH_HIGH, FACE_DEG, NEAR = 1.0, 1.3, 45.0, 0.3
 
 
 def los(gmap, meta, p, lm):
@@ -70,7 +70,9 @@ def main():
             d = footprint_dist(p[0], p[1], lm)
             bear = math.degrees(abs(math.atan2(math.sin(math.atan2(lm["center"][1] - p[1], lm["center"][0] - p[0]) - p[2]),
                                                math.cos(math.atan2(lm["center"][1] - p[1], lm["center"][0] - p[0]) - p[2]))))
-            ok = d <= REACH and bear <= FACE_DEG and los(gmap, meta, p, lm)
+            reach = REACH_HIGH if lm["lo"][2] > 0.6 else REACH  # lamps over tables, wall-hung objects
+            # raised objects are seen over furniture: the 2D map (furniture = occupied) cannot judge their line of sight
+            ok = d <= reach and bear <= FACE_DEG and (lm["lo"][2] > 0.6 or los(gmap, meta, p, lm))
             if best is None or (ok, -d) > (best[0], -best[1]):
                 best = (ok, d, bear, tid)
         success = bool(best and best[0]) and r["time_s"] <= t["time_limit_s"] + 1
