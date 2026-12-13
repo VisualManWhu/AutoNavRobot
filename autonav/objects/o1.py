@@ -110,7 +110,7 @@ def blobs(points, keep, r=0.03):
     return out
 
 
-def complete_shape(sc, keep, objs, claimed, limit):
+def complete_shape(sc, keep, objs, claimed, limit, normals=None):
     """L1 shape from the fused geometry: unclaimed non-structure points (in no fragment) join the L1 object they are
     geodesically closest to through the surface graph (3 cm steps, <= limit m); other fragments are barriers. An
     object whose completed box would break its family size prior keeps its original points."""
@@ -134,8 +134,17 @@ def complete_shape(sc, keep, objs, claimed, limit):
     dist, _, src = dijkstra(G, directed=False, indices=sid, min_only=True, limit=limit, return_predecessors=True)
     owner_of_seed = dict(zip(sid.tolist(), seeds.values()))
     add = defaultdict(list)
+    # support relation: observed points above an object's top surface belong to the things standing on it, not to it
+    tops = {}
+    for k, o in enumerate(objs):
+        if o["layer"] == "L1" and normals is not None:
+            hz = o["pts"][np.abs(normals[o["pts"], 2]) > 0.85]
+            tops[k] = float(np.percentile(sc.points[hz, 2], 95)) + 0.03 if len(hz) >= 20 else np.inf
     for i in np.where(np.isfinite(dist) & free[node])[0]:
-        add[owner_of_seed[int(src[i])]].append(node[i])
+        k = owner_of_seed[int(src[i])]
+        if sc.points[node[i], 2] > tops.get(k, np.inf):
+            continue
+        add[k].append(node[i])
     n = 0
     for k, extra in add.items():
         o = objs[k]
@@ -211,6 +220,65 @@ def render_pair(sc, A, B, out_png, k=4):
     return frames
 
 
+PROMPT_CROPS = ("左图里红色高亮的是物体A（它最清楚的一个视角），中图里蓝色高亮的是物体B（它最清楚的一个视角），"
+                "右图是它们在同一视野中的位置（A红、B蓝）。A和B是同一件家具（一个整体，例如一整排连在一起的橱柜、一张床、"
+                "一张桌子）的不同部分，还是两件各自独立的物体？只回答“同一件”或“两件”。")
+
+
+def _tile(sc, f, masks_cols):
+    img = sc.rgb_image(f).astype(np.float32)
+    px = np.asarray(sc.pix[f])
+    allm = np.zeros(img.shape[:2], bool)
+    for inX, col in masks_cols:
+        m = np.where(px >= 0, inX[np.maximum(px, 0)], False)
+        m = cv2.resize(m.astype(np.uint8), (img.shape[1], img.shape[0]), interpolation=cv2.INTER_NEAREST) > 0
+        img[m] = 0.55 * img[m] + 0.45 * np.array(col)
+        allm |= m
+    img = img.astype(np.uint8)
+    ys, xs = np.where(allm)
+    if len(xs) == 0:
+        return np.full((300, 400, 3), 255, np.uint8)
+    cx, cy = (xs.min() + xs.max()) / 2, (ys.min() + ys.max()) / 2
+    w = max(xs.max() - xs.min(), 160) * 1.6
+    h = max(ys.max() - ys.min(), 120) * 1.6
+    w, h = max(w, h * 4 / 3), max(h, w * 3 / 4)
+    X0, Y0 = int(max(cx - w / 2, 0)), int(max(cy - h / 2, 0))
+    X1, Y1 = int(min(cx + w / 2, img.shape[1])), int(min(cy + h / 2, img.shape[0]))
+    crop = img[Y0:Y1, X0:X1]
+    s_ = min(400 / crop.shape[1], 300 / crop.shape[0])
+    crop = cv2.resize(crop, (int(crop.shape[1] * s_), int(crop.shape[0] * s_)))
+    t = np.full((300, 400, 3), 255, np.uint8)
+    t[:crop.shape[0], :crop.shape[1]] = crop
+    return t
+
+
+def render_crops(sc, A, B, out_png):
+    """VLM input variant: A alone in its best view (red), B alone in its best view (blue), one small context view
+    with both; returns the frames used or [] if never seen together"""
+    inA = np.zeros(len(sc.points), bool)
+    inB = np.zeros(len(sc.points), bool)
+    inA[A] = True
+    inB[B] = True
+    ca, cb = [], []
+    for f in range(len(sc.names)):
+        v = np.asarray(sc.pix[f])
+        v = v[v >= 0]
+        ca.append(int(inA[v].sum()))
+        cb.append(int(inB[v].sum()))
+    ca, cb = np.array(ca), np.array(cb)
+    both = np.minimum(ca, cb)
+    if both.max() < 40:
+        return []
+    fa, fb, fab = int(np.argmax(ca)), int(np.argmax(cb)), int(np.argmax(both))
+    tiles = [_tile(sc, fa, [(inA, (255, 0, 0))]), _tile(sc, fb, [(inB, (0, 90, 255))]),
+             _tile(sc, fab, [(inA, (255, 0, 0)), (inB, (0, 90, 255))])]
+    m = np.concatenate(tiles, 1)
+    m[:, 398:402] = 0
+    m[:, 798:802] = 0
+    cv2.imwrite(out_png, m[:, :, ::-1])
+    return [fa, fb, fab]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--scene", required=True)
@@ -220,6 +288,8 @@ def main():
                     "chairs touching a table, off by default)")
     ap.add_argument("--no_vlm", action="store_true", help="ambiguous pairs stay separate (ablation)")
     ap.add_argument("--vlm_all_merge", action="store_true", help="ambiguous pairs all merged (ablation)")
+    ap.add_argument("--vlm_mode", choices=["mosaic", "crops"], default="mosaic",
+                    help="mosaic: 4 views with both regions; crops: each region alone in its best view + one context view")
     ap.add_argument("--vlm_debias", action="store_true", help="ask each pair twice (colours swapped), merge only if both say same")
     a = ap.parse_args()
     sc = Scene(a.scene)
@@ -309,14 +379,16 @@ def main():
         A, B = gpts[ri], gpts[rj]
         rid = hashlib.md5(f"{a.scene}:{len(A)}:{A[:5].tolist()}:{len(B)}:{B[:5].tolist()}".encode()).hexdigest()[:12]
         png = os.path.join(out, "vlm", f"pair_{rid}.png")
-        frames = render_pair(sc, A, B, png) if not os.path.exists(png) else [-1]
+        rend = render_crops if a.vlm_mode == "crops" else render_pair
+        prompt = PROMPT_CROPS if a.vlm_mode == "crops" else PROMPT
+        frames = rend(sc, A, B, png) if not os.path.exists(png) else [-1]
         pair_pts[f"{rid}_a"], pair_pts[f"{rid}_b"] = A, B
-        reqs.append(dict(id=rid, image=png, prompt=PROMPT, ri=ri, rj=rj, why=why, contact=n,
+        reqs.append(dict(id=rid, image=png, prompt=prompt, ri=ri, rj=rj, why=why, contact=n,
                          a=frags[i]["top"], b=frags[j]["top"], frames=frames))
         if a.vlm_debias and frames:  # same pair, colours swapped (B red, A blue)
             png2 = os.path.join(out, "vlm", f"pair_{rid}_sw.png")
             if not os.path.exists(png2):
-                render_pair(sc, B, A, png2)
+                rend(sc, B, A, png2)
             reqs[-1]["image_sw"] = png2
     reqs_ok = [r for r in reqs if r["frames"]]
     log(f"VLM requests: {len(reqs_ok)} ({len(reqs) - len(reqs_ok)} pairs never seen together -> kept apart)")

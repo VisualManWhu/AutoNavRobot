@@ -23,10 +23,12 @@
    [-1.5, 1]; +0.3 when masks of the same concept cover the projection (> 30 %), -0.3 when other concepts do.
    Rejected if the sum < -3; accepted if not rejected, sum > 0 and >= 3 supporting views. A rejected / weak
    hypothesis with >= 3 supporting views is refitted once to the observed points inside it and tested again.
-   Thin wall-mounted concepts: depth cannot falsify them, so mask agreement decides (>= 3 visible views, >= 40 % with
-   a same-concept mask covering the projection).
+   Thin wall-mounted concepts: depth cannot falsify them, so mask agreement decides, with the same kind of LLR:
+   per visible view a same-concept mask over the projection or not, "object" (detected with prob. 0.3) vs "bare
+   wall" (false mask 0.02); accepted above +3, rejected below -3 (was: >= 40 % of the visible views, which rejected
+   most pictures: SAM 3 finds a picture in ~30 % of the views that see it).
 4. competition (fewer objects explaining more observations): an accepted hypothesis and a same-concept accepted
-   neighbour are first tried as one box (if it fits the concept's size prior and passes the falsification test with
+   neighbour are first tried as one box (solid concepts only if their observed parts touch; if it fits the concept's size prior and passes the falsification test with
    at least the larger evidence, it replaces both, e.g. the shades of one chandelier); then an accepted hypothesis
    overlapping an earlier one (box IoU >= 0.15 or 50 % of the smaller inside)
    competes: the one explaining more (support - 2 x violation pixels) wins, the loser is kept as its part.
@@ -60,6 +62,8 @@ REJECT_LLR, ACCEPT_VIEWS = -3.0, 3
 # see-through probability of a box hypothesis that holds a real object: porous concepts (chairs with open frames, plants,
 # lamps; 0.45-0.75 observed for the 0013 dining chairs) vs solid ones; empty space is seen through except EPS
 TAU_POROUS, TAU_SOLID, EPS = 0.7, 0.3, 0.05
+# wall-mounted concepts: per-view detection probability of a present object vs false masks on a bare wall (assumed)
+P_DET, P_FA = 0.3, 0.02
 
 
 def l2_concepts(sc):
@@ -311,7 +315,7 @@ class L2:
             c_l[2] += (v["h"][0] / 2 - e[2])
             e[2] = v["h"][0] / 2
         e = np.maximum(e, 0.015)
-        return dict(c=c_l @ R.T, R=R, e=e, support=support, n_obs=len(ids))
+        return dict(c=c_l @ R.T, R=R, e=e, support=support, n_obs=len(ids), obs=ids)
 
     # ---------------- falsification
     def test(self, h, concept):
@@ -376,9 +380,17 @@ class L2:
                 per.append((int(f), round(float(fv), 2), round(cm, 2)))
             h.setdefault("_vis", []).append((int(f), rr[~occ], cc[~occ]))  # its visible projection is explained
         if wall:
-            acc = vis_views >= ACCEPT_VIEWS and sup_views >= 0.4 * vis_views
-            status = "accepted" if acc else ("rejected" if vis_views >= ACCEPT_VIEWS else "insufficient")
-            llr = float(sup_views - 0.4 * vis_views)
+            # per visible view: a same-concept mask over the projection or not; Bernoulli LLR of "object there" (SAM 3
+            # finds it in a view with prob. P_DET) vs "bare wall" (false mask with prob. P_FA)
+            llr = float(sup_views * np.log(P_DET / P_FA) + (vis_views - sup_views) * np.log((1 - P_DET) / (1 - P_FA)))
+            if vis_views < ACCEPT_VIEWS:
+                status = "insufficient"
+            elif llr > -REJECT_LLR:
+                status = "accepted"
+            elif llr < REJECT_LLR:
+                status = "rejected"
+            else:
+                status = "insufficient"
         else:
             if llr < REJECT_LLR:
                 status = "rejected"
@@ -403,7 +415,8 @@ class L2:
             lo[2] = -h["e"][2]
         c_l = (lo + hi) / 2
         e = np.maximum((hi - lo) / 2, 0.015)
-        return dict(c=h["c"] + h["R"] @ c_l, R=h["R"], e=e, support=h["support"], n_obs=int(inside.sum()), refit=True)
+        return dict(c=h["c"] + h["R"] @ c_l, R=h["R"], e=e, support=h["support"], n_obs=int(inside.sum()), refit=True,
+                    obs=np.where(inside)[0])
 
     # ---------------- main loop
     def run(self):
@@ -480,8 +493,12 @@ class L2:
         v = self.sc.vocab.get(h["concept"])
         if v is None or max(hi[:2] - lo[:2]) > v["l"][1] + 0.1 or hi[2] - lo[2] > v["h"][1] + 0.1:
             return None
+        if h["concept"] not in POROUS:  # solid objects: one object only if the observed parts touch (5 cm)
+            d, _ = cKDTree(self.sc.points[o["obs"]]).query(self.sc.points[h["obs"]], k=1, distance_upper_bound=0.05)
+            if not np.isfinite(d).any():
+                return None
         u = dict(c=h["R"] @ ((lo + hi) / 2), R=h["R"], e=(hi - lo) / 2, support=h["support"], n_obs=h["n_obs"] + o["n_obs"],
-                 concept=h["concept"], seed=o["seed"], union=True)
+                 concept=h["concept"], seed=o["seed"], union=True, obs=np.union1d(h["obs"], o["obs"]))
         self.test(u, h["concept"])
         return u if u["status"] == "accepted" else None
 

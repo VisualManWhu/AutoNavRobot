@@ -7,7 +7,8 @@ completion blocked by the accepted L2 hypotheses.
   3. L1 points inside accepted L2 boxes go to the L2 object (unless that would take half of the L1 object).
      L1 shape completion along the fused geometry (o1.complete_shape, geodesic <= 0.5 m) where the accepted L2 boxes
      (+5 cm) and the remaining view-consensus fragments are barriers - chairs standing against a table are inside a
-     chair hypothesis and cannot be grown into. The added points are observed surface, so they satisfy the free-space
+     chair hypothesis and cannot be grown into; points above the object's top surface (things standing on it) are
+     never added (support relation). The added points are observed surface, so they satisfy the free-space
      test by construction; the family size prior still bounds the completed box.
   4. output: L1 objects + accepted L2 hypotheses (box = the oriented box's axis-aligned hull, points = non-structure
      scene points inside it), objects.json / objects_points.npz for eval_obj, hypotheses.json with every hypothesis
@@ -28,7 +29,7 @@ import numpy as np
 
 from autonav.objects.eval_obj import L1_CLASSES, L2_CLASSES, load_gt
 from autonav.objects.l2 import L2, aabb
-from autonav.objects.maskclust import label_object
+from autonav.objects.maskclust import components, label_object
 from autonav.objects.o1 import GROW, complete_shape
 from autonav.objects.scene import Scene
 from autonav.semantic.eval3d import to_class
@@ -74,7 +75,10 @@ def main():
         L = (P - h["c"]) @ h["R"]
         ins = np.all(np.abs(L) <= h["e"] + 0.02, 1)
         block |= np.all(np.abs(L) <= h["e"] + 0.05, 1)
-        pts = np.where(ins & keep & ~inl1)[0]
+        cand = np.where(ins & keep & ~inl1)[0]
+        # the object's points: the parts of the box contents connected (3 cm) to what the hypothesis observed - not
+        # the neighbours a completed box reaches into (several items on one table top)
+        pts = np.concatenate([c_ for c_ in components(P, cand, 0.03) if np.isin(c_, h["obs"]).any()] or [np.zeros(0, np.int64)])
         lo, hi = aabb(h["c"], h["R"], h["e"])
         objs.append(dict(layer="L2", label=h["concept"], lo=lo, hi=hi, pts=pts, seed=h["seed"], support=h["support"],
                          llr=h["llr"], parts=h.get("parts", []), refit=bool(h.get("refit", False)),
@@ -97,7 +101,7 @@ def main():
     l1objs = [dict(layer="L1", fam=o.get("fam") or "cab", pts=o["pts"], src=o) for o in L1o]
     if not a.no_grow and l1objs:
         claimed = np.unique(np.concatenate([l1_pts] + other + [np.where(block)[0]]))
-        n = complete_shape(sc, keep, l1objs, claimed, GROW)
+        n = complete_shape(sc, keep, l1objs, claimed, GROW, normals=N)
         log(f"L1 shape completion (blocked by {len(acc)} L2 boxes): {n} points added")
     keys = [tuple(k) for k in []]
     for o in l1objs:
@@ -154,7 +158,7 @@ def main():
     np.savez_compressed(os.path.join(out, "objects_points.npz"), **pz)
     H = []
     for h in hyps:
-        H.append({k: (np.round(v, 3).tolist() if isinstance(v, np.ndarray) else v) for k, v in h.items() if not k.startswith("_") and k != "part_of"}
+        H.append({k: (np.round(v, 3).tolist() if isinstance(v, np.ndarray) else v) for k, v in h.items() if not k.startswith("_") and k not in ("part_of", "obs")}
                  | dict(real=real(h)))
     json.dump(H, open(os.path.join(out, "hypotheses.json"), "w"), indent=0, default=float)
     log(f"{len(js)} objects ({len(l1objs)} L1, {len(acc)} L2) -> {out}; L2 labels {Counter(h['concept'] for h in acc).most_common(12)}")

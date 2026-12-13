@@ -22,7 +22,9 @@ if [[ " $* " == *" process "* ]]; then
     $P -m autonav.objects.maskclust --scene ${s}h --out outputs/objects/${s}h/mc
     $P -m autonav.objects.o1 --scene ${s}h --vlm_debias --out outputs/objects/${s}h/o1d
     $P -m autonav.objects.o2 --scene ${s}h
-    for m in s2 mc o1d o2; do $P -m autonav.objects.eval_obj --scene ${s}h --objects outputs/objects/${s}h/$m/objects.json --name $m > /dev/null; done
+    $P -m autonav.objects.o1 --scene ${s}h --no_vlm --out outputs/objects/${s}h/o1n
+    $P -m autonav.objects.o2 --scene ${s}h --l1 o1n --out outputs/objects/${s}h/o3
+    for m in s2 mc o1d o2 o1n o3; do $P -m autonav.objects.eval_obj --scene ${s}h --objects outputs/objects/${s}h/$m/objects.json --name $m > /dev/null; done
   done
   $P -m autonav.objects.summary --scenes 0016 0016h 0013 0013h --methods s2 m2 mc o1d o2 --out outputs/objects/summary_viewpoint.md
 fi
