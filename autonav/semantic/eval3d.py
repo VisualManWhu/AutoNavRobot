@@ -133,6 +133,17 @@ def main():
                      f"{tps / max(nseen, 1):.0%}")
         if metric == "iou":
             lines += [f"   {c:16s} pred {p:3d} seen-GT {s:3d} TP {t:3d} TP_seen {ts:3d}" for c, p, s, t, ts in rows]
+    # part level: a seen GT object is "covered" if the centre of some predicted instance (its class / any class) lies
+    # inside its box (+0.1 m) - separates "not found" from "found but split into parts / merged"
+    def covered(g, P):
+        return any(all(g["lo"][k] - 0.1 <= o["center"][k] <= g["hi"][k] + 0.1 for k in range(3)) for o in P)
+    Gs_cls = [g for g in gts if g["seen"] and g["cls"]]
+    cov_cls = sum(covered(g, [o for o in objs if o["cls"] == g["cls"]]) for g in Gs_cls)
+    Gs_all = [g for g in gts if g["seen"] and not g["struct"] and float(np.max(g["hi"] - g["lo"])) >= 0.2]
+    cov_all = sum(covered(g, objs) for g in Gs_all)
+    res["part"] = dict(cov_cls=cov_cls / max(len(Gs_cls), 1), cov_any=cov_all / max(len(Gs_all), 1))
+    lines.append(f"[part level] seen GT covered by a same-class instance centre {cov_cls}/{len(Gs_cls)} = "
+                 f"{cov_cls / max(len(Gs_cls), 1):.0%}; by any instance {cov_all}/{len(Gs_all)} = {cov_all / max(len(Gs_all), 1):.0%}")
     # class-agnostic instance recall (any instance, IoU) over seen non-structural GT >= 0.2 m
     G = [g for g in gts if g["seen"] and not g["struct"] and float(np.max(g["hi"] - g["lo"])) >= 0.2]
     m = match(objs, G, "iou")
