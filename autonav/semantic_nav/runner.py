@@ -167,10 +167,12 @@ class SemNavRunner(PointNavRunner):
         p = self.pose()
         L.sort(key=lambda l: math.hypot(l["center"][0] - p[0], l["center"][1] - p[1]) if p else 0)
         # re-rank the nearest few by the planned path to a reachable viewpoint (unreachable ones last)
-        head, tail = L[:5], L[5:]
+        head, tail = L[:3], L[3:]
         scored = []
+        self.vp_cache = {}
         for l in head:
             vp = self.viewpoint(l)
+            self.vp_cache[str(l["id"])] = vp
             scored.append((vp[3] if vp else 1e9, l))
         scored.sort(key=lambda z: z[0])
         return [l for _, l in scored] + tail
@@ -190,6 +192,26 @@ class SemNavRunner(PointNavRunner):
     def near_point(x, y, b):
         return min(max(x, b[0]), b[2]), min(max(y, b[1]), b[3])
 
+    def los(self, x, y, b, near=0.3):
+        """line of sight on the nav map from (x, y) to the nearest box point; occupied cells within `near` of the box
+        belong to the object (same rule as the evaluation)."""
+        m = self.map
+        if m is None:
+            return True
+        if not hasattr(self, "_occ") or self._occ is None:
+            self._occ = np.array(m.data, np.int16).reshape(m.info.height, m.info.width)
+        res, ox, oy = m.info.resolution, m.info.origin.position.x, m.info.origin.position.y
+        qx, qy = self.near_point(x, y, b)
+        n = max(2, int(math.hypot(qx - x, qy - y) / (res / 2)))
+        for s in np.linspace(0.15, 1.0, n):
+            px, py = x + (qx - x) * s, y + (qy - y) * s
+            if b[0] - near <= px <= b[2] + near and b[1] - near <= py <= b[3] + near:
+                return True
+            c, r = int((px - ox) / res), int((py - oy) / res)
+            if 0 <= r < self._occ.shape[0] and 0 <= c < self._occ.shape[1] and self._occ[r, c] > 50:
+                return False
+        return True
+
     def viewpoint(self, lm):
         """stand-off measured from the footprint's EDGE (not half its longest side - long wardrobes): candidates on rings
         0.45 / 0.65 / 0.85 m outside the box, every 15 deg, the robot's side first; the reached cell must stay within
@@ -200,7 +222,7 @@ class SemNavRunner(PointNavRunner):
         if p is None:
             return None
         raised = lm.get("lo", [0, 0, 0])[2] > 0.6 if "lo" in lm else lm["center"][2] - lm["extent"][2] / 2 > 0.6
-        lim = 1.25 if raised else 0.95
+        lim = 1.2 if raised else 0.8  # margin for Nav2's goal tolerance (the evaluation allows 1.3 / 1.0 m)
         ang0 = math.atan2(p[1] - cy, p[0] - cx)
         angs = sorted((math.radians(a) for a in range(0, 360, 15)),
                       key=lambda a: abs(math.atan2(math.sin(a - ang0), math.cos(a - ang0))))
@@ -215,6 +237,8 @@ class SemNavRunner(PointNavRunner):
                     x, y = cx + (te + d) * dx, cy + (te + d) * dy
                     g = self.safe_goal(x, y, p, radius=0.15, max_cost=50)
                     if g is None or self.box_dist(g[0], g[1], b) > limit:
+                        continue
+                    if not raised and not self.los(g[0], g[1], b):
                         continue
                     L = self.plan_length(*g)
                     if L is not None:
@@ -272,7 +296,8 @@ class SemNavRunner(PointNavRunner):
                 lm = cands[0]
                 tried.add(str(lm["id"]))
                 remaining = task["time_limit_s"] - (self.now() - t0)
-                vp = self.viewpoint(lm)
+                cache = getattr(self, "vp_cache", {})
+                vp = cache.pop(str(lm["id"])) if str(lm["id"]) in cache else self.viewpoint(lm)
                 if vp is None:
                     self.rec["tries"].append(dict(id=lm["id"], reason="no reachable viewpoint"))
                     continue
