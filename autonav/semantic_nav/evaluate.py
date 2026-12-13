@@ -25,6 +25,7 @@ from autonav.semantic_nav.instruction import parse_instruction
 from autonav.semantic_nav.tasks import footprint_dist
 
 REACH, REACH_HIGH, FACE_DEG, NEAR = 1.0, 1.3, 45.0, 0.3
+STRICT = False  # --strict: no raised-object relaxation (1 m + 2D line of sight for every object)
 
 
 def los(gmap, meta, p, lm):
@@ -49,7 +50,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--tasks", required=True)
     ap.add_argument("--runs", required=True)
+    ap.add_argument("--strict", action="store_true")
     a = ap.parse_args()
+    global STRICT
+    STRICT = a.strict
     T = json.load(open(a.tasks))
     sid = T["scene"]
     igs = [d for d in os.listdir("data/InteriorGS") if d.endswith(sid)][0]
@@ -70,9 +74,10 @@ def main():
             d = footprint_dist(p[0], p[1], lm)
             bear = math.degrees(abs(math.atan2(math.sin(math.atan2(lm["center"][1] - p[1], lm["center"][0] - p[0]) - p[2]),
                                                math.cos(math.atan2(lm["center"][1] - p[1], lm["center"][0] - p[0]) - p[2]))))
-            reach = REACH_HIGH if lm["lo"][2] > 0.6 else REACH  # lamps over tables, wall-hung objects
+            raised = lm["lo"][2] > 0.6 and not STRICT
+            reach = REACH_HIGH if raised else REACH  # lamps over tables, wall-hung objects
             # raised objects are seen over furniture: the 2D map (furniture = occupied) cannot judge their line of sight
-            ok = d <= reach and bear <= FACE_DEG and (lm["lo"][2] > 0.6 or los(gmap, meta, p, lm))
+            ok = d <= reach and bear <= FACE_DEG and (raised or los(gmap, meta, p, lm))
             if best is None or (ok, -d) > (best[0], -best[1]):
                 best = (ok, d, bear, tid)
         success = bool(best and best[0]) and r["time_s"] <= t["time_limit_s"] + 1
@@ -114,8 +119,9 @@ def main():
     txt = "\n".join(lines)
     print(txt)
     base = os.path.dirname(a.runs)
-    open(os.path.join(base, "semnav_eval.txt"), "w").write(txt + "\n")
-    json.dump(rows, open(os.path.join(base, "semnav_eval.json"), "w"), indent=1)
+    sfx = "_strict" if a.strict else ""
+    open(os.path.join(base, f"semnav_eval{sfx}.txt"), "w").write(txt + "\n")
+    json.dump(rows, open(os.path.join(base, f"semnav_eval{sfx}.json"), "w"), indent=1)
 
 
 if __name__ == "__main__":
