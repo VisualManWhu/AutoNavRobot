@@ -24,3 +24,21 @@ Grounding DINO base, split prompts, CLIP verification, SAM2 masks).
 The 0016 GT-label rise from 10/20 to 15/20 is entirely the relaxed criterion (same runs), not a runner change.
 With its own memory the dog fails by going to wrong objects (m2: low precision) or by not having the object in memory
 (gdb_sam_split_clip: low recall).
+
+## Exploration when the memory has no answer (2026-12-13)
+
+Live memory from the perception node (Grounding DINO base + split prompts + CLIP + SAM2, relaxed fusion: confirm
+after 2 observations from 1 view, prune after 20 misses, no demotion / expiry); when no usable candidate: go to the
+reachable spot with the most unseen area (camera coverage, 90 deg / 3.5 m) per metre, spin, query again.
+Time limit 300 s (the rows above: 150 s). Cold start = empty memory at task 0, accumulating over the 20 tasks.
+
+| scene | memory | relaxed | strict | false claims (relaxed) | falls |
+|---|---|---|---|---|---|
+| 0016 | cold start + exploration | 14/20 | 10/20 | 3/17 | 8 |
+| 0016 | own pre-built (precise) + exploration | 14/20 | 11/20 | 3/17 | 0 |
+| 0013 | cold start + exploration | 9/20 | 9/20 | 9/18 | 1 |
+| 0013 | own pre-built (precise) + exploration | 8/20 | 7/20 | 9/17 | 0 |
+
+0016: exploration lifts the own-memory tier from 12/20 to 14/20 and a cold start reaches the same. 0013: no gain -
+the relaxed live fusion lets false detections into the memory (false claims 0/9 -> 9/17). The cold-start falls in
+0016 come from spinning in tight exploration spots (`--safe_explore` added, not yet evaluated).
