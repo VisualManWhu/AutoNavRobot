@@ -128,7 +128,8 @@ class SamPipeline(BasePipeline):
             if not (self.GATE[0] <= dist <= self.GATE[1]):
                 continue
             res.append(dict(cls=d["cls"], score=d["score"], box=d["box"], center=(lo + hi) / 2,
-                            extent=np.maximum(hi - lo, 0.05), dist=dist, front_frac=1.0, points=Pw))
+                            extent=np.maximum(hi - lo, 0.05), dist=dist, front_frac=1.0, points=Pw,
+                            clip_p=d.get("clip_p", 0.0)))
         return res
 
 

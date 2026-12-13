@@ -47,6 +47,10 @@ class FusionConfig:
     gate_small_m: float = 0.3
     merge_small_overlap: float = 0.7
     gate_max_m: float = 1.0
+    # alternative confirmation paths (0 = off): >= confirm_alt_views distinct viewpoints (with >= 2 observations), or
+    # >= confirm_strong observations from high-confidence (e.g. CLIP-verified) detections
+    confirm_alt_views: int = 0
+    confirm_strong: int = 0
 
 
 @dataclass
@@ -69,6 +73,7 @@ class Landmark:
     state: str = TENTATIVE
     miss_count: int = 0
     hits: int = 0
+    strong: int = 0  # observations from high-confidence detections (e.g. CLIP-verified)
     first_seen: float = 0.0
     last_seen: float = 0.0
     support: str = "unknown"
@@ -110,7 +115,8 @@ class SemanticMap3D:
         self._updated: set[int] = set()
 
     # ---------------- ingest ----------------
-    def add_detection(self, cls: str, score: float, center, extent, cam_pose, now: float | None = None):
+    def add_detection(self, cls: str, score: float, center, extent, cam_pose, now: float | None = None,
+                      strong: bool = False):
         """Fuse one detection (already a 3D box in the map frame). ``cam_pose`` = (x, y, z, yaw)."""
         now = time.time() if now is None else now
         center = np.asarray(center, float)
@@ -128,6 +134,7 @@ class SemanticMap3D:
             lm.observations.pop(0)
         lm.class_votes[obs.cls] = lm.class_votes.get(obs.cls, 0.0) + obs.score
         lm.hits += 1
+        lm.strong += int(strong)
         lm.last_seen = now
         lm.miss_count = max(0, lm.miss_count - 1)
         self._refit(lm)
@@ -167,8 +174,10 @@ class SemanticMap3D:
         lm.extent = bhi - blo
         n_views = count_viewpoints([o.cam_pose for o in lm.observations], self.cfg.viewpoint_min_dist_m,
                                    self.cfg.viewpoint_min_angle_rad)
-        if lm.state == TENTATIVE and len(lm.observations) >= self.cfg.confirm_min_obs \
-                and n_views >= self.cfg.confirm_min_viewpoints:
+        by_obs = len(lm.observations) >= self.cfg.confirm_min_obs and n_views >= self.cfg.confirm_min_viewpoints
+        by_views = self.cfg.confirm_alt_views > 0 and n_views >= self.cfg.confirm_alt_views and len(lm.observations) >= 2
+        by_strong = self.cfg.confirm_strong > 0 and lm.strong >= self.cfg.confirm_strong
+        if lm.state == TENTATIVE and (by_obs or by_views or by_strong):
             lm.state = CONFIRMED
             lm.miss_count = 0
 

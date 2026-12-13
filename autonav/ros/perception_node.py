@@ -62,8 +62,14 @@ class PerceptionNode(Node):
             self.det = GroundingDinoDetector(box_thr=a.box_thr)
         self.get_logger().info(f"detector ready, prompt: {self.det.prompt}")
         from autonav.memory.semantic_map3d import FusionConfig
-        cfg = FusionConfig(confirm_min_obs=2, confirm_min_viewpoints=1, miss_prune=20, miss_demote=1000,
-                           tentative_stale_sec=1e9) if a.fusion == "relaxed" else FusionConfig()
+        if a.fusion == "relaxed":
+            cfg = FusionConfig(confirm_min_obs=2, confirm_min_viewpoints=1, miss_prune=20, miss_demote=1000,
+                               tentative_stale_sec=1e9)
+        elif a.fusion == "balanced":  # 3 observations, or 2 viewpoints, or 2 CLIP-strong observations; forget after 8 misses
+            cfg = FusionConfig(confirm_min_obs=3, confirm_min_viewpoints=1, confirm_alt_views=2, confirm_strong=2,
+                               miss_prune=8, miss_demote=8, tentative_stale_sec=1e9)
+        else:
+            cfg = FusionConfig()
         self.mem = SemanticMap3D.load(a.memory_init, cfg) if a.memory_init else SemanticMap3D(cfg)
         self.tf = Buffer()
         self.tfl = TransformListener(self.tf, self)
@@ -176,7 +182,8 @@ class PerceptionNode(Node):
         cam_pose = (T[0, 3], T[1, 3], T[2, 3], float(np.arctan2(fwd[1], fwd[0])))
         kept, frame_dets = [], []
         for d in dets:
-            lm = self.mem.add_detection(d["cls"], d["score"], d["center"], d["extent"], cam_pose, now=t)
+            lm = self.mem.add_detection(d["cls"], d["score"], d["center"], d["extent"], cam_pose, now=t,
+                                        strong=d.get("clip_p", 0.0) >= 0.6)
             if lm is not None:
                 kept.append((d, lm.id))
                 frame_dets.append(dict(cls=d["cls"], score=round(d["score"], 3), lm=lm.id,
@@ -259,7 +266,7 @@ def main():
     p.add_argument("--no_video", dest="video", action="store_false")
     p.add_argument("--memory_init", default=None, help="start from a saved memory.json (e.g. after exploration)")
     p.add_argument("--pipeline", default="m2", choices=["m2", "precise"])
-    p.add_argument("--fusion", default="default", choices=["default", "relaxed"],
+    p.add_argument("--fusion", default="default", choices=["default", "relaxed", "balanced"],
                    help="relaxed: confirm after 2 observations from 1 view, prune after 20 misses, never demote / expire")
     p.add_argument("--frame", default="map", help="memory frame (scene world frame); 'world' when SLAM owns 'map'")
     a = p.parse_args()
