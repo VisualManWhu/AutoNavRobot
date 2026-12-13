@@ -220,6 +220,7 @@ def main():
                     "chairs touching a table, off by default)")
     ap.add_argument("--no_vlm", action="store_true", help="ambiguous pairs stay separate (ablation)")
     ap.add_argument("--vlm_all_merge", action="store_true", help="ambiguous pairs all merged (ablation)")
+    ap.add_argument("--vlm_debias", action="store_true", help="ask each pair twice (colours swapped), merge only if both say same")
     a = ap.parse_args()
     sc = Scene(a.scene)
     out = a.out or os.path.join(sc.c["out"], "o1")
@@ -312,6 +313,11 @@ def main():
         pair_pts[f"{rid}_a"], pair_pts[f"{rid}_b"] = A, B
         reqs.append(dict(id=rid, image=png, prompt=PROMPT, ri=ri, rj=rj, why=why, contact=n,
                          a=frags[i]["top"], b=frags[j]["top"], frames=frames))
+        if a.vlm_debias and frames:  # same pair, colours swapped (B red, A blue)
+            png2 = os.path.join(out, "vlm", f"pair_{rid}_sw.png")
+            if not os.path.exists(png2):
+                render_pair(sc, B, A, png2)
+            reqs[-1]["image_sw"] = png2
     reqs_ok = [r for r in reqs if r["frames"]]
     log(f"VLM requests: {len(reqs_ok)} ({len(reqs) - len(reqs_ok)} pairs never seen together -> kept apart)")
     ans = {}
@@ -321,6 +327,8 @@ def main():
         with open(req_path, "w") as f:
             for r in reqs_ok:
                 f.write(json.dumps(dict(id=r["id"], image=r["image"], prompt=r["prompt"]), ensure_ascii=False) + "\n")
+                if "image_sw" in r:
+                    f.write(json.dumps(dict(id=r["id"] + "_sw", image=r["image_sw"], prompt=r["prompt"]), ensure_ascii=False) + "\n")
         t0 = time.time()
         subprocess.run([VLM_PY, os.path.join(os.path.dirname(__file__), "vlm_judge.py"), "--req", req_path, "--out", ans_path],
                        check=True)
@@ -336,6 +344,10 @@ def main():
         else:
             txt = ans.get(r["id"], "")
             same = "同一" in txt
+            if a.vlm_debias:  # both orders must say "same"; disagreement counts as two objects
+                txt2 = ans.get(r["id"] + "_sw", "")
+                same = same and "同一" in txt2
+                txt = f"{txt} | swapped: {txt2}"
         decisions.append(dict(id=r["id"], why=r["why"], a=r["a"], b=r["b"], contact=r["contact"], answer=txt, merge=same,
                               image=os.path.relpath(r["image"], out)))
         if same:
@@ -370,7 +382,8 @@ def main():
         f"(GT same object in {sum(d['gt_same'] for d in decisions)} pairs)")
     json.dump(decisions, open(os.path.join(out, "vlm", "decisions.json"), "w"), indent=1, ensure_ascii=False)
     export(sc, objs, keys, conc, out, dict(MCP, method="o1", min_contact=MIN_CONTACT, contact_r=CONTACT_R, size_slack=SIZE_SLACK),
-           extra=dict(stats=dict(fragments=len(frags), auto_merges=n_auto, ambiguous=len(amb), vlm_calls=len(reqs_ok) if not (a.no_vlm or a.vlm_all_merge) else 0,
+           extra=dict(stats=dict(fragments=len(frags), auto_merges=n_auto, ambiguous=len(amb),
+                                 vlm_calls=(len(reqs_ok) * (2 if a.vlm_debias else 1)) if not (a.no_vlm or a.vlm_all_merge) else 0,
                                  vlm_merge=sum(d["merge"] for d in decisions))), mpts=pts, partial=not a.strict_label)
 
 

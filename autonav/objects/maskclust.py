@@ -245,7 +245,7 @@ def export(sc, objs, keys, conc, out, params, extra=None, mpts=None, partial=Fal
                  n_pts=int(len(o["pts"])), rejected=why,
                  best_view=dict(frame=sc.names[keys[bv][0]], mask=int(keys[bv][1])),
                  views=sorted({(sc.names[keys[i][0]], int(keys[i][1])) for i in o["masks"]})[:400])
-        for kk in ("layer", "why", "vlm"):
+        for kk in ("layer", "why", "vlm", "fam", "seed", "status", "obb", "support", "parts", "llr"):
             if kk in o:
                 d[kk] = o[kk]
         js.append(d)
