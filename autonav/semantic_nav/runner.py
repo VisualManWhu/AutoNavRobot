@@ -107,6 +107,33 @@ class SemNavRunner(PointNavRunner):
             return True
         return False
 
+    def stop_box_blocked(self):
+        if self.scan_l1 is None:
+            return False
+        a, r = self.scan_l1
+        ok = np.isfinite(r)
+        x, y = r[ok] * np.cos(a[ok]), r[ok] * np.sin(a[ok])
+        return int(((x > -0.38) & (x < 0.46) & (np.abs(y) < 0.24)).sum()) >= 4
+
+    def open_heading(self, x, y, yaw):
+        for _ in range(3):
+            self.wait_s(0.5)
+            if not self.stop_box_blocked():
+                return yaw
+            a, r = self.scan_l1
+            rr = np.where(np.isfinite(r), r, 6.0)
+            # most open direction (smoothed over +-20 deg), relative to the current heading
+            k = max(1, int(np.radians(20) / max(abs(a[1] - a[0]), 1e-3)))
+            sm = np.convolve(np.concatenate([rr[-k:], rr, rr[:k]]), np.ones(2 * k + 1) / (2 * k + 1), "valid")
+            p = self.pose()
+            yaw = (p[2] if p else yaw) + float(a[int(np.argmax(sm))])
+            self.get_logger().info(f"start pose blocked in the stop box -> re-placed facing {math.degrees(yaw):.0f} deg")
+            for _ in range(3):
+                self.pub_reset.publish(String(data=f"{x} {y} {yaw}"))
+                self.wait_s(0.3)
+            self.wait_s(2.5)
+        return yaw
+
     def landmarks(self):
         if self.mem_gt is not None:
             return self.mem_gt
@@ -172,6 +199,9 @@ class SemNavRunner(PointNavRunner):
             self.pub_reset.publish(String(data=f"{x} {y} {yaw}"))
             self.wait_s(0.3)
         self.wait_s(3.0)
+        # episode setup: a random start heading can face a wall inside the collision_monitor stop box (0.44 m ahead),
+        # which blocks every motion incl. turning - then re-place the robot at the same spot facing the open side
+        yaw = self.open_heading(x, y, yaw)
         self.clear_costmaps()
         self.wait_s(1.0)
         cls, anchor = parse_instruction(task["instruction"])
