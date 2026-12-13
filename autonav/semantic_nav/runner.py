@@ -17,6 +17,7 @@ import json
 import math
 import time
 
+import numpy as np
 import rclpy
 from geometry_msgs.msg import Twist
 from std_msgs.msg import String
@@ -36,8 +37,75 @@ class SemNavRunner(PointNavRunner):
             mem = json.load(open(a.memory[5:]))
             self.mem_gt = [dict(id=str(l["id"]), label=max(l["class_votes"], key=l["class_votes"].get), center=l["center"],
                                 extent=l["extent"], state=l.get("state", "CONFIRMED")) for l in mem["landmarks"]]
+        self.explore = a.explore
+        self.seen = None  # camera coverage on the map grid (for exploration when the memory has no answer)
+        self._cov_t = -1e9
         if a.memory == "topic":
             self.create_subscription(String, "/semantic_memory", lambda m: setattr(self, "memory", json.loads(m.data)), 10)
+
+    # ---------------- camera coverage + exploration (memory has no usable candidate)
+    def tick(self):
+        super().tick()
+        t = self.now()
+        if self.explore and self.map is not None and t - self._cov_t >= 0.5:
+            self._cov_t = t
+            p = self.pose(retries=1)
+            if p:
+                self.update_coverage(p)
+
+    def update_coverage(self, p, fov=np.radians(90), rng=3.5):
+        m = self.map
+        H, W = m.info.height, m.info.width
+        if self.seen is None:
+            self.seen = np.zeros((H, W), bool)
+            self.occ = np.array(m.data, np.int16).reshape(H, W)
+        res, ox, oy = m.info.resolution, m.info.origin.position.x, m.info.origin.position.y
+        for a in np.linspace(p[2] - fov / 2, p[2] + fov / 2, 46):
+            for k in np.arange(0.1, rng, res):
+                c, r = int((p[0] + k * math.cos(a) - ox) / res), int((p[1] + k * math.sin(a) - oy) / res)
+                if not (0 <= r < H and 0 <= c < W):
+                    break
+                self.seen[r, c] = True
+                if self.occ[r, c] > 50:
+                    break
+
+    def explore_step(self, timeout):
+        """go to the reachable place with the most unseen free area per metre of path, then look around."""
+        if self.seen is None or self.map is None:
+            return False
+        m = self.map
+        res, ox, oy = m.info.resolution, m.info.origin.position.x, m.info.origin.position.y
+        free_unseen = ((self.occ == 0) & ~self.seen).astype(np.int32)
+        if free_unseen.sum() < 50:
+            return False
+        ii = np.pad(free_unseen, ((1, 0), (1, 0))).cumsum(0).cumsum(1)
+        k = int(2.0 / res)
+        p = self.pose()
+        step = int(0.5 / res)
+        cands = []
+        H, W = free_unseen.shape
+        for r in range(k, H - k, step):
+            for c in range(k, W - k, step):
+                if self.occ[r, c] != 0:
+                    continue
+                gain = ii[r + k, c + k] - ii[r - k, c + k] - ii[r + k, c - k] + ii[r - k, c - k]
+                if gain < 30:
+                    continue
+                x, y = ox + (c + 0.5) * res, oy + (r + 0.5) * res
+                cands.append((gain / (1.0 + math.hypot(x - p[0], y - p[1])), x, y, gain))
+        cands.sort(reverse=True)
+        for _, x, y, gain in cands[:8]:
+            g = self.safe_goal(x, y, p, radius=0.5, max_cost=40)
+            if g is None or self.plan_length(*g) is None:
+                continue
+            self.log_state("exploring")
+            self.rec["tries"].append(dict(explore=[round(g[0], 2), round(g[1], 2)], gain=int(gain)))
+            self.go(g[0], g[1], math.atan2(g[1] - p[1], g[0] - p[0]), timeout=timeout)
+            self.do_spin()  # look around: the perception node updates the memory
+            self.wait_s(1.0)
+            self.log_state("navigating")
+            return True
+        return False
 
     def landmarks(self):
         if self.mem_gt is not None:
@@ -118,10 +186,16 @@ class SemNavRunner(PointNavRunner):
         if cls is None:
             self.rec["tries"].append(dict(reason="instruction not understood"))
         else:
-            for lm in self.candidates(cls, anchor):
+            tried = set()
+            while self.now() - t0 < task["time_limit_s"] - 8:
+                cands = [l for l in self.candidates(cls, anchor) if str(l["id"]) not in tried]
+                if not cands:
+                    if not self.explore or not self.explore_step(min(40.0, task["time_limit_s"] - (self.now() - t0) - 5)):
+                        break
+                    continue
+                lm = cands[0]
+                tried.add(str(lm["id"]))
                 remaining = task["time_limit_s"] - (self.now() - t0)
-                if remaining < 8:
-                    break
                 vp = self.viewpoint(lm)
                 if vp is None:
                     self.rec["tries"].append(dict(id=lm["id"], reason="no reachable viewpoint"))
@@ -150,6 +224,8 @@ def main():
     ap.add_argument("--tasks", required=True)
     ap.add_argument("--log", required=True)
     ap.add_argument("--memory", default="gt", help="gt | topic | file:<SemanticMap3D json in the map frame>")
+    ap.add_argument("--explore", action="store_true", help="explore unseen areas when the memory has no usable candidate")
+    ap.add_argument("--time_limit", type=float, default=0, help="override the tasks' time limit (s)")
     ap.add_argument("--max_time", type=float, default=0)
     ap.add_argument("--min_size", type=int, default=8)
     a = ap.parse_args()
@@ -164,6 +240,8 @@ def main():
     n.nav.wait_for_server(timeout_sec=60)
     out = []
     for task in T["tasks"]:
+        if a.time_limit:
+            task["time_limit_s"] = a.time_limit
         r = n.run_task(task)
         out.append(r)
         n.get_logger().info(f"task {r['id']} [{task['kind']}] '{task['instruction']}' -> {r['parsed']}: {r['result']} "

@@ -52,7 +52,14 @@ class PerceptionNode(Node):
             rclpy.parameter.Parameter("use_sim_time", rclpy.Parameter.Type.BOOL, True)])
         self.a = a
         os.makedirs(a.out, exist_ok=True)
-        self.det = GroundingDinoDetector(box_thr=a.box_thr)
+        self.precise = None
+        if a.pipeline == "precise":  # Grounding DINO base, split prompts, CLIP verification, SAM2 masks, distance gate
+            from autonav.eval.seg_bench import SamSplitClip
+            self.precise = SamSplitClip()
+            self.det = self.precise.det
+            self.det.prompt = "split prompts (base) + CLIP + SAM2"
+        else:
+            self.det = GroundingDinoDetector(box_thr=a.box_thr)
         self.get_logger().info(f"detector ready, prompt: {self.det.prompt}")
         self.mem = SemanticMap3D.load(a.memory_init) if a.memory_init else SemanticMap3D()
         self.tf = Buffer()
@@ -119,6 +126,8 @@ class PerceptionNode(Node):
 
     def process(self, rgb, depth, T, t):
         t0 = time.monotonic()
+        if self.precise is not None:
+            return self.process_precise(rgb, depth, T, t, t0)
         dets = self.det(rgb)
         self.t_det.append(time.monotonic() - t0)
         fwd = T[:3, 2]
@@ -154,6 +163,34 @@ class PerceptionNode(Node):
             snap = self.mem.snapshot()
             nconf = sum(s["state"] == CONFIRMED for s in snap)
             self.get_logger().info(f"t={t:.1f}s kf={self.n_kf} dets={self.n_det} landmarks={len(snap)} confirmed={nconf} "
+                                   f"det_time={np.mean(self.t_det[-20:]) * 1000:.0f}ms")
+            self.save()
+
+    def process_precise(self, rgb, depth, T, t, t0):
+        dets = self.precise.detect(rgb, depth, T, self.K)
+        self.t_det.append(time.monotonic() - t0)
+        fwd = T[:3, 2]
+        cam_pose = (T[0, 3], T[1, 3], T[2, 3], float(np.arctan2(fwd[1], fwd[0])))
+        kept, frame_dets = [], []
+        for d in dets:
+            lm = self.mem.add_detection(d["cls"], d["score"], d["center"], d["extent"], cam_pose, now=t)
+            if lm is not None:
+                kept.append((d, lm.id))
+                frame_dets.append(dict(cls=d["cls"], score=round(d["score"], 3), lm=lm.id,
+                                       cx_frac=round(0.5 * (d["box"][0] + d["box"][2]) / rgb.shape[1], 3),
+                                       center=[round(float(v), 3) for v in d["center"]], dist=round(d["dist"], 3),
+                                       front_frac=1.0))
+        self.mem.end_frame(T, self.K, (rgb.shape[1], rgb.shape[0]), depth, now=t)
+        self.n_kf += 1
+        self.n_det += len(kept)
+        self.publish_markers()
+        self.pub_mem.publish(String(data=json.dumps(dict(frame=self.a.frame, t=t, landmarks=self.mem.snapshot()))))
+        self.pub_det.publish(String(data=json.dumps(dict(frame=self.a.frame, t=t, cam=[round(float(v), 3) for v in cam_pose],
+                                                         dets=frame_dets))))
+        if self.writer is not None:
+            self.writer.append_data(self.draw(rgb, kept))
+        if self.n_kf % 20 == 0:
+            self.get_logger().info(f"t={t:.1f}s kf={self.n_kf} landmarks={len(self.mem.landmarks)} "
                                    f"det_time={np.mean(self.t_det[-20:]) * 1000:.0f}ms")
             self.save()
 
@@ -218,6 +255,7 @@ def main():
     p.add_argument("--box_thr", type=float, default=0.35)
     p.add_argument("--no_video", dest="video", action="store_false")
     p.add_argument("--memory_init", default=None, help="start from a saved memory.json (e.g. after exploration)")
+    p.add_argument("--pipeline", default="m2", choices=["m2", "precise"])
     p.add_argument("--frame", default="map", help="memory frame (scene world frame); 'world' when SLAM owns 'map'")
     a = p.parse_args()
     rclpy.init()

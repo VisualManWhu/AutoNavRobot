@@ -51,6 +51,7 @@ def main():
     ap.add_argument("--tasks", required=True)
     ap.add_argument("--runs", required=True)
     ap.add_argument("--strict", action="store_true")
+    ap.add_argument("--time_limit", type=float, default=0, help="the runner's --time_limit override, if used")
     a = ap.parse_args()
     global STRICT
     STRICT = a.strict
@@ -64,6 +65,8 @@ def main():
     rows = []
     for r in json.load(open(a.runs)):
         t = tasks[r["id"]]
+        if a.time_limit:
+            t["time_limit_s"] = a.time_limit
         cls, anchor = parse_instruction(t["instruction"])
         p = r.get("final_pose")
         best = None
