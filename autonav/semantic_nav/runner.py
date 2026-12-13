@@ -226,7 +226,9 @@ class SemNavRunner(PointNavRunner):
         ang0 = math.atan2(p[1] - cy, p[0] - cx)
         angs = sorted((math.radians(a) for a in range(0, 360, 15)),
                       key=lambda a: abs(math.atan2(math.sin(a - ang0), math.cos(a - ang0))))
-        for rings, limit in (((0.45, 0.65, 0.85), lim), ((1.0, 1.2), lim + 0.35)):
+        # last pass: small rooms - spots close to walls carry inflation cost ~50-70 (still far from lethal)
+        for rings, limit, max_cost in (((0.45, 0.65, 0.85), lim, 50), ((1.0, 1.2), lim + 0.35, 50),
+                                       ((0.45, 0.65, 0.85, 1.0), lim + 0.2, 75)):
             for a in angs:
                 dx, dy = math.cos(a), math.sin(a)
                 # exit point of the ray from the centre through the box, then out by the ring distance
@@ -235,7 +237,7 @@ class SemNavRunner(PointNavRunner):
                 te = min(tx, ty)
                 for d in rings:
                     x, y = cx + (te + d) * dx, cy + (te + d) * dy
-                    g = self.safe_goal(x, y, p, radius=0.15, max_cost=50)
+                    g = self.safe_goal(x, y, p, radius=0.15, max_cost=max_cost)
                     if g is None or self.box_dist(g[0], g[1], b) > limit:
                         continue
                     if not raised and not self.los(g[0], g[1], b):
@@ -302,7 +304,9 @@ class SemNavRunner(PointNavRunner):
                     self.rec["tries"].append(dict(id=lm["id"], reason="no reachable viewpoint"))
                     continue
                 self.rec["goal"] = [round(lm["center"][0], 3), round(lm["center"][1], 3)]
-                ok = self.go(vp[0], vp[1], vp[2], timeout=remaining - 3)
+                # per-candidate budget: one wedged drive must not eat the whole task (try the next candidate)
+                budget = min(remaining - 3, max(45.0, 30.0 + 2.5 * vp[3] / 0.35))
+                ok = self.go(vp[0], vp[1], vp[2], timeout=budget)
                 p = self.pose()
                 if p and math.hypot(p[0] - vp[0], p[1] - vp[1]) < 0.35:
                     b = self.box(lm)
