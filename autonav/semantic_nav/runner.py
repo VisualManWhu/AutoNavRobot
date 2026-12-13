@@ -228,7 +228,7 @@ class SemNavRunner(PointNavRunner):
                       key=lambda a: abs(math.atan2(math.sin(a - ang0), math.cos(a - ang0))))
         # last pass: small rooms - spots close to walls carry inflation cost ~50-70 (still far from lethal)
         for rings, limit, max_cost in (((0.45, 0.65, 0.85), lim, 50), ((1.0, 1.2), lim + 0.35, 50),
-                                       ((0.45, 0.65, 0.85, 1.0), lim + 0.2, 75)):
+                                       ((0.45, 0.65, 0.85, 1.0), lim + 0.2, 85)):
             for a in angs:
                 dx, dy = math.cos(a), math.sin(a)
                 # exit point of the ray from the centre through the box, then out by the ring distance
