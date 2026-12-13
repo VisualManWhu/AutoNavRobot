@@ -26,6 +26,7 @@ from autonav.semantic_nav.instruction import parse_instruction
 from autonav.ros.pointnav_runner import PointNavRunner
 
 RELATION_M = 1.2
+ARRIVE_M = 2.0  # report criterion (user decision 2026-12-13): within 2 m of the target + direction / distance report
 
 
 class SemNavRunner(PointNavRunner):
@@ -39,6 +40,7 @@ class SemNavRunner(PointNavRunner):
                                 extent=l["extent"], state=l.get("state", "CONFIRMED")) for l in mem["landmarks"]]
         self.explore = a.explore
         self.safe_explore = a.safe_explore
+        self.report_mode = a.criterion == "report"
         self.seen = None  # camera coverage on the map grid (for exploration when the memory has no answer)
         self._cov_t = -1e9
         self.explored = []  # exploration targets already tried (reached or not) - never chosen again
@@ -192,6 +194,19 @@ class SemNavRunner(PointNavRunner):
     def near_point(x, y, b):
         return min(max(x, b[0]), b[2]), min(max(y, b[1]), b[3])
 
+    def report(self, q, lm):
+        """what the dog tells: direction (deg, relative to its heading, + = left) and distance (m) to the nearest point
+        of the remembered object's footprint; the centre-based values as a note."""
+        b = self.box(lm)
+        nx, ny = self.near_point(q[0], q[1], b)
+        def rel(tx, ty):
+            a = math.atan2(ty - q[1], tx - q[0]) - q[2]
+            return math.degrees(math.atan2(math.sin(a), math.cos(a)))
+        cx, cy = lm["center"][0], lm["center"][1]
+        return dict(bearing_deg=round(rel(nx, ny), 1), dist_m=round(math.hypot(nx - q[0], ny - q[1]), 3),
+                    bearing_center_deg=round(rel(cx, cy), 1), dist_center_m=round(math.hypot(cx - q[0], cy - q[1]), 3),
+                    pose=[round(v, 3) for v in q])
+
     def los(self, x, y, b, near=0.3):
         """line of sight on the nav map from (x, y) to the nearest box point; occupied cells within `near` of the box
         belong to the object (same rule as the evaluation)."""
@@ -222,13 +237,17 @@ class SemNavRunner(PointNavRunner):
         if p is None:
             return None
         raised = lm.get("lo", [0, 0, 0])[2] > 0.6 if "lo" in lm else lm["center"][2] - lm["extent"][2] / 2 > 0.6
-        lim = 1.2 if raised else 0.8  # margin for Nav2's goal tolerance (the evaluation allows 1.3 / 1.0 m)
+        lim = 1.2 if raised else 0.8  # (report criterion: anywhere within ARRIVE_M of the box counts)
+        if self.report_mode:
+            lim = ARRIVE_M - 0.4  # margin for Nav2's goal tolerance
         ang0 = math.atan2(p[1] - cy, p[0] - cx)
         angs = sorted((math.radians(a) for a in range(0, 360, 15)),
                       key=lambda a: abs(math.atan2(math.sin(a - ang0), math.cos(a - ang0))))
         # last pass: small rooms - spots close to walls carry inflation cost ~50-70 (still far from lethal)
-        for rings, limit, max_cost in (((0.45, 0.65, 0.85), lim, 50), ((1.0, 1.2), lim + 0.35, 50),
-                                       ((0.45, 0.65, 0.85, 1.0), lim + 0.2, 85)):
+        passes = (((0.45, 0.65, 0.85), lim, 50), ((1.0, 1.2), lim + 0.35, 50), ((0.45, 0.65, 0.85, 1.0), lim + 0.2, 85))
+        if self.report_mode:  # any easy spot within reach: no line of sight needed, wide rings, low cost first
+            passes = (((0.6, 0.9, 1.2), lim, 40), ((0.6, 0.9, 1.2, 1.4), lim + 0.2, 85))
+        for rings, limit, max_cost in passes:
             for a in angs:
                 dx, dy = math.cos(a), math.sin(a)
                 # exit point of the ray from the centre through the box, then out by the ring distance
@@ -240,7 +259,7 @@ class SemNavRunner(PointNavRunner):
                     g = self.safe_goal(x, y, p, radius=0.15, max_cost=max_cost)
                     if g is None or self.box_dist(g[0], g[1], b) > limit:
                         continue
-                    if not raised and not self.los(g[0], g[1], b):
+                    if not raised and not self.report_mode and not self.los(g[0], g[1], b):
                         continue
                     L = self.plan_length(*g)
                     if L is not None:
@@ -308,18 +327,25 @@ class SemNavRunner(PointNavRunner):
                 budget = min(remaining - 3, max(45.0, 30.0 + 2.5 * vp[3] / 0.35))
                 ok = self.go(vp[0], vp[1], vp[2], timeout=budget)
                 p = self.pose()
-                if p and math.hypot(p[0] - vp[0], p[1] - vp[1]) < 0.35:
-                    b = self.box(lm)
-                    for _ in range(2):  # face the near side of the footprint, check, retry once
-                        q = self.pose()
-                        nx, ny = self.near_point(q[0], q[1], b) if q else (lm["center"][0], lm["center"][1])
-                        if q and math.hypot(nx - q[0], ny - q[1]) < 0.05:
-                            nx, ny = lm["center"][0], lm["center"][1]
-                        self.face(nx, ny, tol=0.1, max_s=12.0)
-                        q = self.pose()
-                        if q and abs(math.atan2(math.sin(math.atan2(ny - q[1], nx - q[0]) - q[2]),
-                                                math.cos(math.atan2(ny - q[1], nx - q[0]) - q[2]))) < 0.25:
-                            break
+                b = self.box(lm)
+                arrived = p and (self.box_dist(p[0], p[1], b) <= ARRIVE_M - 0.2 if self.report_mode
+                                 else math.hypot(p[0] - vp[0], p[1] - vp[1]) < 0.35)
+                if arrived:
+                    if not self.report_mode:
+                        for _ in range(2):  # face the near side of the footprint, check, retry once
+                            q = self.pose()
+                            nx, ny = self.near_point(q[0], q[1], b) if q else (lm["center"][0], lm["center"][1])
+                            if q and math.hypot(nx - q[0], ny - q[1]) < 0.05:
+                                nx, ny = lm["center"][0], lm["center"][1]
+                            self.face(nx, ny, tol=0.1, max_s=12.0)
+                            q = self.pose()
+                            if q and abs(math.atan2(math.sin(math.atan2(ny - q[1], nx - q[0]) - q[2]),
+                                                    math.cos(math.atan2(ny - q[1], nx - q[0]) - q[2]))) < 0.25:
+                                break
+                    q = self.pose()
+                    self.rec["report"] = self.report(q, lm)
+                    self.get_logger().info(f"report: the {lm['label']} is {self.rec['report']['bearing_deg']:+.0f} deg, "
+                                           f"{self.rec['report']['dist_m']:.2f} m away")
                     claimed, chosen = True, lm["id"]
                     self.rec["tries"].append(dict(id=lm["id"], reason="arrived"))
                     break
@@ -342,6 +368,9 @@ def main():
     ap.add_argument("--explore", action="store_true", help="explore unseen areas when the memory has no usable candidate")
     ap.add_argument("--time_limit", type=float, default=0, help="override the tasks' time limit (s)")
     ap.add_argument("--safe_explore", action="store_true", help="open exploration targets only, no spin near obstacles")
+    ap.add_argument("--criterion", default="report", choices=["report", "near1m"],
+                    help="report: stop anywhere within 2 m and report direction / distance (official since 2026-12-13); "
+                         "near1m: the earlier 1 m / facing / line-of-sight behaviour")
     ap.add_argument("--max_time", type=float, default=0)
     ap.add_argument("--min_size", type=int, default=8)
     a = ap.parse_args()

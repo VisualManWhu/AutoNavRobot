@@ -6,7 +6,13 @@ Memory tiers: GT labels (upper bound) / the dog's own memory built offline from 
 (`outputs/seg_bench/<id>_<pipeline>_memory.json`: m2 = Grounding DINO tiny live pipeline; gdb_sam_split_clip =
 Grounding DINO base, split prompts, CLIP verification, SAM2 masks).
 
-**Success criterion: *relaxed* is the official one (user decision 2026-12-13); *strict* is kept as a reference**
+**Official success criterion since 2026-12-13 (user decision): "report"** - the dog stops within 2 m of a valid target
+(horizontal distance to the nearest point of its footprint) and reports where the target is relative to itself;
+reported direction error < 30 deg and distance error < 30 cm against the GT object (nearest footprint point), within
+the time limit. Centre-based errors and line of sight are logged as notes only. Runs from before the report was
+logged are re-scored with the report rebuilt from the remembered object and the final pose.
+*Earlier criteria (history):* relaxed = 1 m / raised objects 1.3 m without 2D line of sight; strict = 1 m + line of
+sight for every object.
 (`autonav/semantic_nav/evaluate.py`, `--strict`):
 - *strict*: stopped <= 1.0 m from the target footprint, facing it (<= 45 deg), 2D line of sight on the GT map, in time;
 - *relaxed*: as strict, but raised objects (bottom > 0.6 m: ceiling lamps, wall TV) count within 1.3 m and skip the
