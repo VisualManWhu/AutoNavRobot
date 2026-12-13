@@ -82,7 +82,9 @@ def main():
             why = "instruction"
         elif r.get("chosen") is None:
             why = "not_found"
-        elif r["chosen"] not in t["targets"]:
+        elif r["chosen"] not in t["targets"] and not any(  # own memory: ids differ - match the chosen object's centre
+                math.hypot(r["goal"][0] - lms[tid]["center"][0], r["goal"][1] - lms[tid]["center"][1]) <= 1.0
+                for tid in t["targets"]):
             why = "wrong_target"
         else:
             why = "navigation"
