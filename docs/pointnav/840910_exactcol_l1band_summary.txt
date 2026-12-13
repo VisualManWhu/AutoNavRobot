@@ -1,0 +1,9 @@
+scene 840910_exactcol_l1band: 21 episodes
+   bin   n  success   SPL time(s, succ) falls recov
+   2-4   7   7/7     0.93          10.6     1     0
+   4-8   7   6/7     0.84          22.8     1     0
+    >8   7   6/7     0.82          38.4     0    13
+   all  21  19/21    0.86          23.3     2    13
+failures:
+  ep 10 (4-8 m): fell (and stayed stuck after the recovery stand) near Multi person sofa (0.5 m from goal)
+  ep 16 (>8 m): stuck near wardrobe (8.2 m from goal)

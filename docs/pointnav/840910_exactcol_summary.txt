@@ -1,0 +1,8 @@
+scene 840910_exactcol: 21 episodes
+   bin   n  success   SPL time(s, succ) falls recov
+   2-4   7   7/7     0.96          10.8     1     0
+   4-8   7   7/7     0.94          22.0     0     0
+    >8   7   6/7     0.79          38.8     0    16
+   all  21  20/21    0.90          23.1     1    16
+failures:
+  ep 16 (>8 m): stuck near door (8.1 m from goal)

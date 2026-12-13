@@ -48,7 +48,8 @@ previous step; one change at a time.
    controller + collision monitor execute and guard).
 5b. **(current) Navigation by semantic instructions**: N1 object search on the default stack; N2 task suites on
    0016 / 0013 (~20 tasks each: object class first, then rooms and relations; Chinese first, English supported), success =
-   stopped within 1 m of a matching GT object, facing it and seeing it, within the time limit; memory tiers: GT
+   stopped within 1 m of a matching GT object (raised objects such as ceiling lamps / wall TVs: 1.3 m, no 2D
+   line-of-sight test - user decision 2026-12-13), facing it and seeing it, within the time limit; memory tiers: GT
    labels (upper bound) and the dog's own memory; failure attribution (instruction / wrong target / navigation) and
    the "claimed found but wrong" rate.
 6. **Back to object search** and changing-environment experiments (moved / added / removed objects) on top of the

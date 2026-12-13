@@ -6,7 +6,8 @@ Memory tiers: GT labels (upper bound) / the dog's own memory built offline from 
 (`outputs/seg_bench/<id>_<pipeline>_memory.json`: m2 = Grounding DINO tiny live pipeline; gdb_sam_split_clip =
 Grounding DINO base, split prompts, CLIP verification, SAM2 masks).
 
-**Two success criteria, until the user decides** (`autonav/semantic_nav/evaluate.py`):
+**Success criterion: *relaxed* is the official one (user decision 2026-12-13); *strict* is kept as a reference**
+(`autonav/semantic_nav/evaluate.py`, `--strict`):
 - *strict*: stopped <= 1.0 m from the target footprint, facing it (<= 45 deg), 2D line of sight on the GT map, in time;
 - *relaxed*: as strict, but raised objects (bottom > 0.6 m: ceiling lamps, wall TV) count within 1.3 m and skip the
   2D line-of-sight test (the 2D map draws the furniture under them as walls).

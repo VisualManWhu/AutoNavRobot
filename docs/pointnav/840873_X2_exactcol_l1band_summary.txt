@@ -1,0 +1,9 @@
+scene 840873_X2_exactcol_l1band: 21 episodes
+   bin   n  success   SPL time(s, succ) falls recov
+   2-4   7   6/7     0.78          16.1     0     2
+   4-8   7   6/7     0.80          26.5     1     3
+    >8   7   7/7     0.89          62.6     0    13
+   all  21  19/21    0.83          36.5     1    18
+failures:
+  ep  3 (2-4 m): stuck near door (0.3 m from goal)
+  ep 11 (4-8 m): stuck near decorative painting (0.3 m from goal)

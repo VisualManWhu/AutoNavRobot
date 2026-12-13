@@ -1,0 +1,7 @@
+scene 839882_exactcol: 21 episodes
+   bin   n  success   SPL time(s, succ) falls recov
+   2-4   7   7/7     1.00          10.8     0     0
+   4-8   7   7/7     0.99          22.5     0     1
+    >8   7   7/7     0.96          48.4     0     0
+   all  21  21/21    0.98          27.2     0     1
+failures:

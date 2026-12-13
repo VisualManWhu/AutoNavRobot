@@ -1,0 +1,19 @@
+scene 840873_GM_combo: 21 episodes
+   bin   n  success   SPL time(s, succ) falls recov
+   2-4   7   5/7     0.63          16.6     0     4
+   4-8   7   3/7     0.39          23.1     1    11
+    >8   7   1/7     0.11         122.7     2    43
+   all  21   9/21    0.38          30.5     3    58
+failures:
+  ep  1 (2-4 m): stuck near TV cabinet (0.5 m from goal)
+  ep  6 (2-4 m): timeout (slow / oscillating progress) near decorative painting (1.4 m from goal)
+  ep  9 (4-8 m): timeout (slow / oscillating progress) near door (2.4 m from goal)
+  ep 10 (4-8 m): timeout (slow / oscillating progress) near decorative painting (2.4 m from goal)
+  ep 11 (4-8 m): stuck near carpet (2.3 m from goal)
+  ep 12 (4-8 m): stuck near door (1.2 m from goal)
+  ep 14 (>8 m): timeout (slow / oscillating progress) near door (5.7 m from goal)
+  ep 15 (>8 m): stuck near decorative painting (2.2 m from goal)
+  ep 16 (>8 m): timeout (slow / oscillating progress) near Basin cabinet (5.2 m from goal)
+  ep 18 (>8 m): fell (and stayed stuck after the recovery stand) near decorative painting (4.2 m from goal)
+  ep 19 (>8 m): timeout (slow / oscillating progress) near door (3.9 m from goal)
+  ep 20 (>8 m): timeout (slow / oscillating progress) near decorative painting (1.9 m from goal)
