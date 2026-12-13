@@ -129,4 +129,4 @@ if os.environ.get("HOST_UID"):
             os.chown(os.path.join(root, x), uid, gid)
         os.chown(root, uid, gid)
 print("[HANDHELD] done", len(traj))
-app.close()
+os._exit(0)  # app.close() hung after the smoke test (container stayed up)
