@@ -60,6 +60,7 @@ def main():
     ap.add_argument("--n", type=int, default=20)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--avoid", default="", help="earlier task file: draw fresh start poses away from its starts")
     a = ap.parse_args()
     sid = a.igs.rstrip("/").split("_")[-1]
     rng = np.random.default_rng(a.seed)
@@ -79,6 +80,16 @@ def main():
 
     lms = [l for l in lms if reachable(l)]
     starts = [e["start"] for e in json.load(open(f"config/pointnav_{sid}.json"))]
+    if a.avoid:  # fresh start poses: open floor (>= 0.5 m clearance, main free component), > 1 m from earlier starts
+        from scipy.ndimage import label
+        old = [tk["start"] for tk in json.load(open(a.avoid))["tasks"]]
+        lab, _ = label(gmap)
+        main = lab == np.argmax(np.bincount(lab.ravel())[1:]) + 1
+        r2, c2 = np.nonzero(main & (clear >= 0.5))
+        X2, Y2 = (c2 + 0.5) * s - mx[0], -(mn[1] + (r2 + 0.5) * s)
+        far = np.array([min(math.hypot(x - o[0], y - o[1]) for o in old) > 1.0 for x, y in zip(X2, Y2)])
+        idx = rng.choice(np.nonzero(far)[0], size=min(200, int(far.sum())), replace=False)
+        starts = [[round(float(X2[i]), 3), round(float(Y2[i]), 3), round(float(rng.uniform(-math.pi, math.pi)), 3)] for i in idx]
     by_cls = {}
     for l in lms:
         by_cls.setdefault(l["label"], []).append(l)
