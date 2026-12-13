@@ -97,18 +97,32 @@ class SemNavRunner(PointNavRunner):
         cands = [c for c in cands if all(math.hypot(c[1] - bx, c[2] - by) > 1.0 for bx, by in self.explored)]
         cands.sort(reverse=True)
         for _, x, y, gain in cands[:8]:
-            g = self.safe_goal(x, y, p, radius=0.5, max_cost=40)
+            g = self.safe_goal(x, y, p, radius=0.5, max_cost=20)  # open spots only (falls when spinning in tight places)
             if g is None or self.plan_length(*g) is None:
                 continue
             self.explored.append((x, y))
             self.log_state("exploring")
             self.rec["tries"].append(dict(explore=[round(g[0], 2), round(g[1], 2)], gain=int(gain)))
             self.go(g[0], g[1], math.atan2(g[1] - p[1], g[0] - p[0]), timeout=timeout)
-            self.do_spin()  # look around: the perception node updates the memory
+            if self.clear_around(0.5):
+                self.do_spin()  # look around: the perception node updates the memory
+            else:
+                self.rec["tries"].append(dict(spin_skipped="obstacle within 0.5 m"))
             self.wait_s(1.0)
             self.log_state("navigating")
             return True
         return False
+
+    def clear_around(self, r=0.5):
+        """no /scan_l1 point within r of the body outline (turning in place there can catch a leg)."""
+        if self.scan_l1 is None:
+            return True
+        a, rr = self.scan_l1
+        ok = np.isfinite(rr)
+        x, y = rr[ok] * np.cos(a[ok]), rr[ok] * np.sin(a[ok])
+        dx = np.maximum(np.abs(x) - 0.36, 0)
+        dy = np.maximum(np.abs(y) - 0.2, 0)
+        return bool((np.hypot(dx, dy) > r).all())
 
     def stop_box_blocked(self):
         if self.scan_l1 is None:
