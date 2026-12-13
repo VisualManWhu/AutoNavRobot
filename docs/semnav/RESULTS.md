@@ -49,3 +49,18 @@ Time limit 300 s (the rows above: 150 s). Cold start = empty memory at task 0, a
 0016: exploration lifts the own-memory tier from 12/20 to 14/20 and a cold start reaches the same. 0013: no gain -
 the relaxed live fusion lets false detections into the memory (false claims 0/9 -> 9/17). The cold-start falls in
 0016 come from spinning in tight exploration spots (`--safe_explore` added, not yet evaluated).
+
+## Upper bound with GT-label memory, official "report" criterion (2026-12-13)
+
+New procedure: stop at any easy spot within reach (arrive <= 1.8 m of the footprint), report direction / distance;
+no forced facing, no line-of-sight requirement. Time limit 300 s.
+
+| scene | success | within 150 s | mean time | false claims | falls | stop distance to target | report error (median / max) |
+|---|---|---|---|---|---|---|---|
+| 0016 | **20/20** | 20 | 27 s | 0 | 0 | 0.38-1.42 m | 0 deg / 26 deg, 0 cm / 16 cm |
+| 0013 | **20/20** | 20 | 43 s | 0 | 0 | 0.63-1.47 m | 0 deg / 2 deg, 0 cm / 23 cm |
+
+History of the GT-label tier (same 20 tasks): 150 s, first runner: 10-15/20 (0016), 16/20 (0013) -> path-ranked
+candidates, edge-based viewpoints, line of sight, per-candidate drive budget (1 m criterion): 18/20, 20/20 -> report
+criterion with the relaxed stopping rule: 20/20, 20/20. With perfect object knowledge the navigation side of
+semantic-instruction navigation is solved on both apartments; what remains is the dog's own memory.
