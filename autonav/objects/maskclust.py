@@ -39,6 +39,7 @@ from scipy.spatial import cKDTree
 from autonav.objects.scene import Scene
 
 FLOOR_Z, CEIL_Z = 0.03, 2.4
+MIN_FURN_PTS = 400
 P = dict(mask_visible=0.3, undersegment=0.3, consensus=0.9, contained=0.8, point_filter=0.5, min_pts=25, dbscan=0.1,
          size_tol=0.10)
 
@@ -199,7 +200,10 @@ def post_process(sc, nodes, keys, pts, conc, fvis, min_masks=2):
     return [o for o, al in zip(objs, alive) if al]
 
 
-def label_object(sc, X, masks, conc, size_tol=P["size_tol"]):
+def label_object(sc, X, masks, conc, size_tol=P["size_tol"], partial=False):
+    """partial=True: the fused geometry of an object is usually incomplete (seen from 0.35 m, one side), so the size
+    gate only rejects objects clearly too large, and accepts down to half the vocabulary minimum; a furniture-level
+    concept also needs >= MIN_FURN_PTS surface points (~0.16 m2: a large object shows a large surface)"""
     lo, hi = np.percentile(X, 2, axis=0), np.percentile(X, 98, axis=0)
     votes = defaultdict(float)
     for i in masks:
@@ -214,19 +218,24 @@ def label_object(sc, X, masks, conc, size_tol=P["size_tol"]):
         if v["level"] == "structure":
             why.append(f"{c}:structure")
             continue
-        if v["h"][0] - size_tol <= height <= v["h"][1] + size_tol and v["l"][0] - size_tol <= longest <= v["l"][1] + size_tol:
+        if partial:
+            ok = (0.5 * v["h"][0] <= height <= v["h"][1] + size_tol and 0.5 * v["l"][0] <= longest <= v["l"][1] + size_tol
+                  and (v["level"] != "furniture" or len(X) >= MIN_FURN_PTS))
+        else:
+            ok = (v["h"][0] - size_tol <= height <= v["h"][1] + size_tol and v["l"][0] - size_tol <= longest <= v["l"][1] + size_tol)
+        if ok:
             label = c
             break
         why.append(f"{c}:size h{height:.2f} l{longest:.2f}")
     return label, dict(votes), lo, hi, why
 
 
-def export(sc, objs, keys, conc, out, params, extra=None, mpts=None):
+def export(sc, objs, keys, conc, out, params, extra=None, mpts=None, partial=False):
     os.makedirs(out, exist_ok=True)
     js, pts = [], {}
     for k, o in enumerate(objs):
         X = sc.points[o["pts"]]
-        label, votes, lo, hi, why = label_object(sc, X, o["masks"], conc)
+        label, votes, lo, hi, why = label_object(sc, X, o["masks"], conc, partial=partial)
         if o.get("label_override") is not None:
             label = o["label_override"]
         frames = sorted({keys[i][0] for i in o["masks"]})
@@ -265,6 +274,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--scene", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--partial_label", action="store_true", help="size gate for partially observed objects (as O1)")
     a = ap.parse_args()
     sc = Scene(a.scene)
     z = sc.points[:, 2]
@@ -272,7 +282,8 @@ def main():
     keys, pts, conc, vis, con, under, nodes = run_consensus(sc, keep)
     fvis = frame_visible_sets(sc)
     objs = post_process(sc, nodes, keys, pts, conc, fvis)
-    export(sc, objs, keys, conc, a.out, dict(P, method="maskclustering-reimpl"), mpts=pts)
+    export(sc, objs, keys, conc, a.out, dict(P, method="maskclustering-reimpl", partial_label=a.partial_label), mpts=pts,
+           partial=a.partial_label)
 
 
 if __name__ == "__main__":
