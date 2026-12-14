@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>语义指令导航评测报告</title>
+<meta name="claude:search" content="机器狗语义指令导航的评测报告：两个仿真场景、两套任务、四种记忆配置，共 320 个任务。包括成功率表、报告误差分布、失败原因条形图和按物体类别的分析。版式为白底黑字加红色强调的瑞士时刻表风格。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112,800&family=Archivo:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#eee);--grey:light-dark(#767676,#9a9a9a);--line:light-dark(#ddd,#2a2a2a);--red:#e4002b;--soft:light-dark(#f3f3f3,#1a1a1a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.6 Archivo,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;overflow-x:clip}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere;font-size:14px}html{scroll-padding-top:72px}
+main{max-width:1240px;margin:0 auto;padding:0 20px 80px}
+header{border-top:10px solid var(--ink);padding:28px 0 8px}
+h1{font:800 clamp(32px,5vw,52px)/1.08 Archivo,"PingFang SC",sans-serif;font-stretch:112%;margin:0 0 14px;max-width:22ch}
+h2{font:800 clamp(24px,3vw,32px)/1.15 Archivo,"PingFang SC",sans-serif;font-stretch:112%;margin:56px 0 12px;border-top:4px solid var(--ink);padding-top:14px}
+h3{font-size:18px;margin:28px 0 8px}
+p,li{max-width:70ch}
+.meta{color:var(--grey);font-size:14px}
+.lead{font-size:19px;max-width:62ch}
+nav.scroll{display:flex;gap:18px;white-space:nowrap;padding:10px 0;border-bottom:1px solid var(--line);font-size:15px}
+nav a{color:var(--ink);text-decoration:none;border-bottom:2px solid transparent}nav a:hover{border-color:var(--red)}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;background:var(--bg);z-index:2}}
+.hero{display:grid;grid-template-columns:minmax(0,1fr);gap:28px;margin:28px 0}
+@media(min-width:860px){.hero{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)}}
+.bars .row{display:grid;grid-template-columns:minmax(0,11em) minmax(0,1fr) 5.5em;gap:12px;align-items:center;margin:10px 0}
+.bars .lab{font-size:15px;line-height:1.3}
+.bars .track{background:var(--soft);height:34px;position:relative}
+.bars .fill{height:100%;background:var(--ink)}
+.bars .fill.r{background:var(--red)}
+.bars .num{font:800 26px/1 Archivo;font-stretch:112%;text-align:right}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0;border-top:1px solid var(--line)}
+.fig{padding:14px 14px 14px 0;border-bottom:1px solid var(--line)}
+.fig b{display:block;font:800 40px/1 Archivo;font-stretch:112%}
+.fig b.r{color:var(--red)}
+.fig span{font-size:14px;color:var(--grey)}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:10px 0}
+th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child,th:nth-child(2),td:nth-child(2){text-align:left}
+th{font-weight:600;border-bottom:2px solid var(--ink)}
+tr.gt td{color:var(--grey)}
+td.hi{color:var(--red);font-weight:600}
+.stackbar{display:flex;height:30px;margin:6px 0 2px}
+.stackbar div{height:100%;font-size:13px;color:#fff;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:14px;margin:8px 0 16px}
+.legend i{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-1px}
+.cfgrow{margin:14px 0}
+.cfgrow .t{font-size:15px;display:flex;justify-content:space-between;gap:10px}
+.cls .row{display:grid;grid-template-columns:7em minmax(0,1fr) 4.5em;gap:10px;align-items:center;margin:5px 0;font-size:15px}
+.cls .track{display:flex;height:20px;background:var(--soft)}
+.cls .track div{height:100%}
+.note{font-size:14px;color:var(--grey)}
+.callout{border-left:6px solid var(--red);padding:4px 0 4px 16px;margin:18px 0}
+ul{padding-left:20px}
+@media(max-width:600px){table{font-size:13px}.bars .row{grid-template-columns:minmax(0,7.5em) minmax(0,1fr) 4em}.bars .num{font-size:20px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<p class="meta">机器狗仿真子项目 · 语义指令导航 · 2026-12-14 · 场景 0016、0013（InteriorGS）· Isaac Sim + Nav2</p>
+<h1>瓶颈在记忆：用数据集标注 80/80，用自建记忆约 45%</h1>
+<p class="lead">按新的官方标准（到目标 2 米内，并报告目标的方向和距离，误差小于 30° 且小于 30 厘米）共跑了 16 轮、320 个任务。导航和报告环节已基本解决：用标注记忆时全部成功。三种自建记忆的配置成功率都在 45% 左右，差距几乎全部来自记忆本身：要么<b>没记住目标</b>，要么<b>认错了物体</b>。</p>
+</header>
+<nav class="scroll"><a href="#overview">总览</a><a href="#table">逐轮结果</a><a href="#errors">报告误差</a><a href="#causes">失败原因</a><a href="#classes">按物体类别</a><a href="#explore">探索的作用</a><a href="#next">下一步</a><a href="#files">视频与文件</a></nav>
+
+<section id="overview" class="hero">
+<div class="bars" id="mainbars"></div>
+<div class="figs">
+<div class="fig"><b>80/80</b><span>标注记忆（上限）：两场景 × 两套任务</span></div>
+<div class="fig"><b class="r">36–37</b><span>自建记忆三种配置，每种 /80</span></div>
+<div class="fig"><b>1</b><span>240 个自建记忆任务中，只有 1 次是导航失败</span></div>
+<div class="fig"><b>15–23</b><span>每种配置的错认次数（认错物体并报告）</span></div>
+<div class="fig"><b>0/24</b><span>电视、马桶：一次也没找到</span></div>
+<div class="fig"><b>全部</b><span>所有成功都在 150 秒内完成</span></div>
+</div>
+</section>
+
+<section id="table">
+<h2>逐轮结果：两套任务结论一致</h2>
+<p>每轮 20 个任务（14 个找物体，6 个带关系，例如“去桌子旁边的灯”；中英文混合）。“原任务”是最初那套，“第二套”是新抽取的任务和新的起点，用来检验泛化。参数在开跑前冻结，两套任务用同一套流程。</p>
+<div class="scroll"><table id="runs"></table></div>
+<p class="note">平均用时只统计成功的任务。报告误差是所有声称找到的任务的中位数，包括认错物体的；只看找对物体时的误差见下一节。摔倒：整个评测共 3 次，都没有导致失败。</p>
+</section>
+
+<section id="errors">
+<h2>找对物体时，报告误差远小于阈值</h2>
+<p>把认错物体的报告去掉，只看找对目标时报告的方向和距离。这里的误差是相对目标离狗最近的那一点算的。</p>
+<div class="scroll"><table id="errt"></table></div>
+<p>中位误差只有 1–3° 和 5–8 厘米。但分布有长尾：约 10% 的报告超过 30° 或 30 厘米，原因是记忆里的物体框偏了或偏大（床、沙发、灯最常见，例如大件物体只看到了一部分）。这部分失败在下面记为“位置误差”，每种配置 8–10 次。</p>
+</section>
+
+<section id="causes">
+<h2>失败原因：一半没记住，一半认错</h2>
+<div class="legend"><span><i style="background:#111"></i>成功</span><span><i style="background:#e4002b"></i>认错物体</span><span><i style="background:#f08a9a"></i>没记住或没找到</span><span><i style="background:#8a8a8a"></i>位置误差（报告超限）</span><span><i style="background:#2e6f8e"></i>导航失败</span></div>
+<div id="causebars"></div>
+<ul>
+<li><b>没记住或没找到</b>：记忆里没有这个物体，或找了也没找到。主要在 0013 场景，尤其是电视、马桶，以及带“柜子”的关系任务。</li>
+<li><b>认错物体</b>：记忆里有一个同类别的物体，但它其实是别的东西（比如把别的东西当成绿植），或者是检测错误。狗走过去，自信地报告了错误的目标。这一项在开启探索后反而增加。</li>
+<li><b>位置误差</b>：物体找对了，但记忆里的框不准，报告超出 30° 或 30 厘米。</li>
+<li><b>导航</b>：240 个任务中只有 1 次。</li>
+</ul>
+</section>
+
+<section id="classes">
+<h2>按物体类别：椅子几乎全对，电视和马桶从未找到</h2>
+<p>三种自建记忆配置合在一起，按目标类别统计（只统计找物体的任务，每类 12–24 次）。</p>
+<div class="legend"><span><i style="background:#111"></i>成功</span><span><i style="background:#e4002b"></i>认错物体</span><span><i style="background:#f08a9a"></i>没记住或没找到</span><span><i style="background:#8a8a8a"></i>位置误差</span></div>
+<div class="cls" id="clsbars"></div>
+<ul>
+<li><b>椅子 22/24，柜子 15/24</b>：体积大、外形清楚，自建记忆已经够用。</li>
+<li><b>绿植、灯、桌子</b>：失败主要是认错物体。绿植有 14 次认错，灯有 8 次认错加 8 次位置误差。可能的原因是这些类别容易和其他物体混淆，或者同一个房间里有多个相似的物体，具体原因还要逐例确认。</li>
+<li><b>电视、马桶 0/24</b>：记忆里一直缺这两类。可能是检测阈值或提示词不适合这两类，也可能是在这些场景里摄像头一直没看到它们，需要单独查。</li>
+<li><b>带关系的任务</b>（35/72）：成功率不比找物体（74/168）低，取决于两个物体是否都被正确记住。</li>
+</ul>
+</section>
+
+<section id="explore">
+<h2>探索的作用：冷启动能追平，额外探索没有帮助</h2>
+<div class="callout">
+<p><b>预建记忆 + 探索</b>（36/80）：没有提高，错认反而从 15 次增加到 23 次。原因是探索中会接触更多新视角，产生更多候选物体，而均衡融合仍会把一部分误检确认下来。</p>
+<p><b>冷启动 + 安全探索</b>（37/80）：从空记忆开始，边找边建，成功率与预建记忆相当，而且 0 次摔倒。平均成功用时 38 秒，和预建记忆的 35 秒接近。</p>
+</div>
+<p>结论：在当前感知精度下，多看几眼不能弥补检测本身的错误。要提升，需要在单次检测和融合确认上减少错认，并补上漏掉的类别。</p>
+</section>
+
+<section id="next">
+<h2>下一步建议（归入“物体粒度专题”）</h2>
+<ol>
+<li><b>补漏检</b>：查电视和马桶为什么一直不在记忆里：摄像头是否看到过、检测器打分多少、被哪道过滤去掉了。用标注逐帧对照，代价小、收益确定。</li>
+<li><b>减少错认</b>：对绿植、灯、桌子收紧确认条件（例如要求多视角一致、CLIP 复核分数更高），并在报告前从近处再确认一次：狗走到目标前多看一眼，不符合就换下一个候选。这一步能挽回多少错认任务，需要实验验证。</li>
+<li><b>修正物体框</b>：合并或拆分相邻的同类物体，按多视角的深度点云收紧框的范围，减少位置误差的长尾。</li>
+<li>导航方面暂不需要再投入：它已不是瓶颈。</li>
+</ol>
+<p class="note">召回率的大方法按约定等“物体粒度专题”启动后再做；上面第 1、2 项可以作为该专题的起点。</p>
+</section>
+
+<section id="files">
+<h2>视频与文件</h2>
+<ul>
+<li>每轮的全程视频（2 倍速，含代价地图和避障地图叠加）：<code>outputs/semnav/&lt;场景&gt;_&lt;配置&gt;[_set2]/clips/all_tasks_2x.mp4</code>。场景号：840873 = 0016，840910 = 0013；配置为 <code>gt_report</code>、<code>rep_own</code>、<code>rep_own_explore</code>、<code>rep_cold_safeexplore</code>。</li>
+<li>逐任务结果：同目录下的 <code>summary_strict.txt</code> 和 <code>semnav_eval_strict.json</code>。</li>
+<li>汇总数据：<code>docs/semnav/campaign_report.json</code>，用 <code>python3 scripts/semnav_report.py</code> 重新生成。文字版结果在 <code>docs/semnav/RESULTS.md</code>。</li>
+<li>评测期间 GPU 由共享队列 <code>gpu_queue/gpuq</code> 调度：评测按独占任务排队，分割线程的任务在两轮之间运行，几次抽查时仿真实时率都在 0.55–0.57。</li>
+</ul>
+</section>
+</main>
+<script>
+{
+const runs=[
+["标注记忆（上限）","原任务","0016",20,0,0,0,0,0,27,"0.0","0"],["标注记忆（上限）","原任务","0013",20,0,0,0,0,0,43,"0.0","0"],
+["标注记忆（上限）","第二套","0016",20,0,0,0,0,0,19,"0.0","0"],["标注记忆（上限）","第二套","0013",20,0,0,0,0,0,18,"0.0","0"],
+["预建记忆","原任务","0016",9,6,2,3,0,18,21,"10.5","14"],["预建记忆","原任务","0013",9,2,9,0,0,11,52,"1.4","4"],
+["预建记忆","第二套","0016",9,5,2,4,0,18,37,"2.1","16"],["预建记忆","第二套","0013",9,2,6,3,0,14,30,"8.9","11"],
+["预建记忆 + 探索","原任务","0016",9,5,2,4,0,18,17,"23.7","24"],["预建记忆 + 探索","原任务","0013",11,5,4,0,0,16,41,"7.3","6"],
+["预建记忆 + 探索","第二套","0016",9,7,2,2,0,18,45,"8.9","18"],["预建记忆 + 探索","第二套","0013",7,6,5,2,0,15,33,"43.2","18"],
+["冷启动 + 安全探索","原任务","0016",8,4,3,4,1,17,15,"11.1","16"],["冷启动 + 安全探索","原任务","0013",9,4,6,1,0,14,43,"9.8","7"],
+["冷启动 + 安全探索","第二套","0016",10,6,2,2,0,18,45,"3.6","17"],["冷启动 + 安全探索","第二套","0013",10,4,5,1,0,15,46,"7.8","9"]];
+const H=["配置","任务","场景","成功","认错","没找到","位置误差","导航","声称找到","平均用时 s","方向误差中位 °","距离误差中位 cm"];
+document.getElementById('runs').innerHTML='<thead><tr>'+H.map(h=>`<th>${h}</th>`).join('')+'</tr></thead><tbody>'+
+ runs.map(r=>`<tr class="${r[0].startsWith('标注')?'gt':''}"><td>${r[0]}</td><td>${r[1]} · ${r[2]}</td><td>${r[3]}/20</td><td class="${r[4]>=6?'hi':''}">${r[4]}</td><td class="${r[5]>=6?'hi':''}">${r[5]}</td><td>${r[6]}</td><td>${r[7]}</td><td>${r[8]}</td><td>${r[9]}</td><td>${r[10]}</td><td>${r[11]}</td></tr>`).join('')+'</tbody>';
+// fix header: scene merged into 任务 column
+document.querySelector('#runs thead tr').innerHTML=["配置","任务 · 场景","成功","认错","没找到","位置误差","导航","声称找到","平均用时 s","方向误差中位 °","距离误差中位 cm"].map(h=>`<th>${h}</th>`).join('');
+
+const pooled=[["标注记忆（上限）",80,0,0,0,0,80,0],["预建记忆",36,15,19,10,0,61,15],["预建记忆 + 探索",36,23,13,8,0,67,23],["冷启动 + 安全探索",37,18,16,8,1,64,18]];
+document.getElementById('mainbars').innerHTML='<h3 style="margin-top:0">成功率，每种配置 80 个任务</h3>'+pooled.map((p,i)=>`<div class="row"><div class="lab">${p[0]}</div><div class="track"><div class="fill ${i?'r':''}" style="width:${p[1]/80*100}%"></div></div><div class="num">${Math.round(p[1]/80*100)}%</div></div>`).join('')+'<p class="note">均为两个场景 × 两套任务。标注记忆直接用数据集的物体标注作为记忆，代表导航和报告环节的上限。</p>';
+
+const col={s:'#111',w:'#e4002b',n:'#f08a9a',r:'#8a8a8a',v:'#2e6f8e'};
+document.getElementById('causebars').innerHTML=pooled.map(p=>{const seg=[['s',p[1]],['w',p[2]],['n',p[3]],['r',p[4]],['v',p[5]]];
+ return `<div class="cfgrow"><div class="t"><span>${p[0]}</span><span>${p[1]}/80 成功</span></div><div class="stackbar">${seg.filter(x=>x[1]).map(x=>`<div style="background:${col[x[0]]};width:${x[1]/80*100}%">${x[1]}</div>`).join('')}</div></div>`}).join('');
+
+const err=[["标注记忆（上限）",80,"0.0","0","80/80","0","0","80/80"],["预建记忆",46,"1.4","29","41/46","5","38","37/46"],["预建记忆 + 探索",44,"2.7","40","38/44","6","36","39/44"],["冷启动 + 安全探索",46,"2.4","20","42/46","6","37","39/46"]];
+document.getElementById('errt').innerHTML='<thead><tr>'+["配置","找对的报告数","方向中位 °","方向 90% °","方向 &lt;30°","距离中位 cm","距离 90% cm","距离 &lt;30 cm"].map(h=>`<th>${h}</th>`).join('')+'</tr></thead><tbody>'+err.map(r=>`<tr class="${r[0].startsWith('标注')?'gt':''}">${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')+'</tbody>';
+
+const cls=[["椅子",22,1,0,1,24],["柜子",15,3,3,3,24],["绿植",10,14,0,0,24],["灯",8,8,0,8,24],["桌子",6,9,3,0,18],["床",4,3,0,5,12],["沙发",5,0,2,5,12],["洗衣机",4,0,2,0,6],["马桶",0,3,9,0,12],["电视",0,0,12,0,12]];
+document.getElementById('clsbars').innerHTML=cls.map(c=>`<div class="row"><span>${c[0]}</span><div class="track">${[['s',c[1]],['w',c[2]],['n',c[3]],['r',c[4]]].filter(x=>x[1]).map(x=>`<div style="background:${col[x[0]]};width:${x[1]/c[5]*100}%" title="${x[1]}"></div>`).join('')}</div><span>${c[1]}/${c[5]}</span></div>`).join('');
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,622 @@
+{
+ "table": [
+  {
+   "cfg": "gt_report",
+   "label": "GT labels (upper bound)",
+   "set": "orig",
+   "scene": "0016",
+   "n": 20,
+   "success": 20,
+   "within150": 20,
+   "claimed": 20,
+   "false_claims": 0,
+   "causes": {},
+   "mean_time": 26.939999999999998,
+   "falls": 0,
+   "by_kind": {
+    "object": [
+     14,
+     14
+    ],
+    "relation": [
+     6,
+     6
+    ]
+   },
+   "bear_med": 0.0,
+   "dist_med": 0.0
+  },
+  {
+   "cfg": "gt_report",
+   "label": "GT labels (upper bound)",
+   "set": "orig",
+   "scene": "0013",
+   "n": 20,
+   "success": 20,
+   "within150": 20,
+   "claimed": 20,
+   "false_claims": 0,
+   "causes": {},
+   "mean_time": 43.489999999999995,
+   "falls": 0,
+   "by_kind": {
+    "object": [
+     14,
+     14
+    ],
+    "relation": [
+     6,
+     6
+    ]
+   },
+   "bear_med": 0.0,
+   "dist_med": 0.0
+  },
+  {
+   "cfg": "gt_report",
+   "label": "GT labels (upper bound)",
+   "set": "set2",
+   "scene": "0016",
+   "n": 20,
+   "success": 20,
+   "within150": 20,
+   "claimed": 20,
+   "false_claims": 0,
+   "causes": {},
+   "mean_time": 18.919999999999998,
+   "falls": 1,
+   "by_kind": {
+    "object": [
+     14,
+     14
+    ],
+    "relation": [
+     6,
+     6
+    ]
+   },
+   "bear_med": 0.0,
+   "dist_med": 0.0
+  },
+  {
+   "cfg": "gt_report",
+   "label": "GT labels (upper bound)",
+   "set": "set2",
+   "scene": "0013",
+   "n": 20,
+   "success": 20,
+   "within150": 20,
+   "claimed": 20,
+   "false_claims": 0,
+   "causes": {},
+   "mean_time": 18.080000000000002,
+   "falls": 0,
+   "by_kind": {
+    "object": [
+     14,
+     14
+    ],
+    "relation": [
+     6,
+     6
+    ]
+   },
+   "bear_med": 0.0,
+   "dist_med": 0.0
+  },
+  {
+   "cfg": "rep_own",
+   "label": "own memory, pre-built",
+   "set": "orig",
+   "scene": "0016",
+   "n": 20,
+   "success": 9,
+   "within150": 9,
+   "claimed": 18,
+   "false_claims": 6,
+   "causes": {
+    "wrong_target": 6,
+    "report_error": 3,
+    "not_found": 2
+   },
+   "mean_time": 21.133333333333336,
+   "falls": 0,
+   "by_kind": {
+    "object": [
+     4,
+     14
+    ],
+    "relation": [
+     5,
+     6
+    ]
+   },
+   "bear_med": 10.5,
+   "dist_med": 13.899999999999999
+  },
+  {
+   "cfg": "rep_own",
+   "label": "own memory, pre-built",
+   "set": "orig",
+   "scene": "0013",
+   "n": 20,
+   "success": 9,
+   "within150": 9,
+   "claimed": 11,
+   "false_claims": 2,
+   "causes": {
+    "not_found": 9,
+    "wrong_target": 2
+   },
+   "mean_time": 51.55555555555556,
+   "falls": 0,
+   "by_kind": {
+    "object": [
+     9,
+     14
+    ],
+    "relation": [
+     0,
+     6
+    ]
+   },
+   "bear_med": 1.4,
+   "dist_med": 4.3
+  },
+  {
+   "cfg": "rep_own",
+   "label": "own memory, pre-built",
+   "set": "set2",
+   "scene": "0016",
+   "n": 20,
+   "success": 9,
+   "within150": 9,
+   "claimed": 18,
+   "false_claims": 5,
+   "causes": {
+    "wrong_target": 5,
+    "report_error": 4,
+    "not_found": 2
+   },
+   "mean_time": 36.833333333333336,
+   "falls": 1,
+   "by_kind": {
+    "object": [
+     5,
+     14
+    ],
+    "relation": [
+     4,
+     6
+    ]
+   },
+   "bear_med": 2.15,
+   "dist_med": 15.899999999999999
+  },
+  {
+   "cfg": "rep_own",
+   "label": "own memory, pre-built",
+   "set": "set2",
+   "scene": "0013",
+   "n": 20,
+   "success": 9,
+   "within150": 9,
+   "claimed": 14,
+   "false_claims": 2,
+   "causes": {
+    "not_found": 6,
+    "wrong_target": 2,
+    "report_error": 3
+   },
+   "mean_time": 29.666666666666668,
+   "falls": 0,
+   "by_kind": {
+    "object": [
+     6,
+     14
+    ],
+    "relation": [
+     3,
+     6
+    ]
+   },
+   "bear_med": 8.95,
+   "dist_med": 11.299999999999999
+  },
+  {
+   "cfg": "rep_own_explore",
+   "label": "own memory, pre-built + explore",
+   "set": "orig",
+   "scene": "0016",
+   "n": 20,
+   "success": 9,
+   "within150": 9,
+   "claimed": 18,
+   "false_claims": 5,
+   "causes": {
+    "wrong_target": 5,
+    "report_error": 4,
+    "not_found": 2
+   },
+   "mean_time": 17.37777777777778,
+   "falls": 1,
+   "by_kind": {
+    "object": [
+     4,
+     14
+    ],
+    "relation": [
+     5,
+     6
+    ]
+   },
+   "bear_med": 23.700000000000003,
+   "dist_med": 24.1
+  },
+  {
+   "cfg": "rep_own_explore",
+   "label": "own memory, pre-built + explore",
+   "set": "orig",
+   "scene": "0013",
+   "n": 20,
+   "success": 11,
+   "within150": 11,
+   "claimed": 16,
+   "false_claims": 5,
+   "causes": {
+    "wrong_target": 5,
+    "not_found": 4
+   },
+   "mean_time": 41.4,
+   "falls": 1,
+   "by_kind": {
+    "object": [
+     9,
+     14
+    ],
+    "relation": [
+     2,
+     6
+    ]
+   },
+   "bear_med": 7.3,
+   "dist_med": 5.8
+  },
+  {
+   "cfg": "rep_own_explore",
+   "label": "own memory, pre-built + explore",
+   "set": "set2",
+   "scene": "0016",
+   "n": 20,
+   "success": 9,
+   "within150": 9,
+   "claimed": 18,
+   "false_claims": 7,
+   "causes": {
+    "wrong_target": 7,
+    "not_found": 2,
+    "report_error": 2
+   },
+   "mean_time": 44.544444444444444,
+   "falls": 0,
+   "by_kind": {
+    "object": [
+     7,
+     14
+    ],
+    "relation": [
+     2,
+     6
+    ]
+   },
+   "bear_med": 8.95,
+   "dist_med": 18.0
+  },
+  {
+   "cfg": "rep_own_explore",
+   "label": "own memory, pre-built + explore",
+   "set": "set2",
+   "scene": "0013",
+   "n": 20,
+   "success": 7,
+   "within150": 7,
+   "claimed": 15,
+   "false_claims": 6,
+   "causes": {
+    "wrong_target": 6,
+    "not_found": 5,
+    "report_error": 2
+   },
+   "mean_time": 32.57142857142857,
+   "falls": 0,
+   "by_kind": {
+    "object": [
+     4,
+     14
+    ],
+    "relation": [
+     3,
+     6
+    ]
+   },
+   "bear_med": 43.2,
+   "dist_med": 17.599999999999998
+  },
+  {
+   "cfg": "rep_cold_safeexplore",
+   "label": "cold start + safe explore",
+   "set": "orig",
+   "scene": "0016",
+   "n": 20,
+   "success": 8,
+   "within150": 8,
+   "claimed": 17,
+   "false_claims": 4,
+   "causes": {
+    "not_found": 3,
+    "wrong_target": 4,
+    "report_error": 4,
+    "navigation": 1
+   },
+   "mean_time": 15.025,
+   "falls": 0,
+   "by_kind": {
+    "object": [
+     4,
+     14
+    ],
+    "relation": [
+     4,
+     6
+    ]
+   },
+   "bear_med": 11.1,
+   "dist_med": 16.3
+  },
+  {
+   "cfg": "rep_cold_safeexplore",
+   "label": "cold start + safe explore",
+   "set": "orig",
+   "scene": "0013",
+   "n": 20,
+   "success": 9,
+   "within150": 9,
+   "claimed": 14,
+   "false_claims": 4,
+   "causes": {
+    "wrong_target": 4,
+    "not_found": 6,
+    "report_error": 1
+   },
+   "mean_time": 43.36666666666667,
+   "falls": 0,
+   "by_kind": {
+    "object": [
+     8,
+     14
+    ],
+    "relation": [
+     1,
+     6
+    ]
+   },
+   "bear_med": 9.8,
+   "dist_med": 7.3500000000000005
+  },
+  {
+   "cfg": "rep_cold_safeexplore",
+   "label": "cold start + safe explore",
+   "set": "set2",
+   "scene": "0016",
+   "n": 20,
+   "success": 10,
+   "within150": 10,
+   "claimed": 18,
+   "false_claims": 6,
+   "causes": {
+    "wrong_target": 6,
+    "report_error": 2,
+    "not_found": 2
+   },
+   "mean_time": 44.97,
+   "falls": 0,
+   "by_kind": {
+    "object": [
+     6,
+     14
+    ],
+    "relation": [
+     4,
+     6
+    ]
+   },
+   "bear_med": 3.6,
+   "dist_med": 17.25
+  },
+  {
+   "cfg": "rep_cold_safeexplore",
+   "label": "cold start + safe explore",
+   "set": "set2",
+   "scene": "0013",
+   "n": 20,
+   "success": 10,
+   "within150": 10,
+   "claimed": 15,
+   "false_claims": 4,
+   "causes": {
+    "wrong_target": 4,
+    "not_found": 5,
+    "report_error": 1
+   },
+   "mean_time": 46.370000000000005,
+   "falls": 0,
+   "by_kind": {
+    "object": [
+     8,
+     14
+    ],
+    "relation": [
+     2,
+     6
+    ]
+   },
+   "bear_med": 7.8,
+   "dist_med": 8.9
+  }
+ ],
+ "pooled": {
+  "gt_report": {
+   "label": "GT labels (upper bound)",
+   "n": 80,
+   "success": 80,
+   "within150": 80,
+   "claimed": 80,
+   "false_claims": 0,
+   "causes": {},
+   "falls": 1,
+   "by_kind": {
+    "object": [
+     56,
+     56
+    ],
+    "relation": [
+     24,
+     24
+    ]
+   },
+   "mean_time": 26.857499999999998,
+   "bear_med": 0.0,
+   "bear_p90": 0.1,
+   "dist_med": 0.0,
+   "dist_p90": 0.1,
+   "right_n": 80,
+   "bearc_med": 0.0,
+   "bearc_p90": 0.1,
+   "distc_med": 0.0,
+   "distc_p90": 0.1,
+   "bearc_ok": 80,
+   "distc_ok": 80,
+   "bear_ok": 80,
+   "dist_ok": 80,
+   "both_ok": 80
+  },
+  "rep_own": {
+   "label": "own memory, pre-built",
+   "n": 80,
+   "success": 36,
+   "within150": 36,
+   "claimed": 61,
+   "false_claims": 15,
+   "causes": {
+    "wrong_target": 15,
+    "report_error": 10,
+    "not_found": 19
+   },
+   "falls": 1,
+   "by_kind": {
+    "object": [
+     24,
+     56
+    ],
+    "relation": [
+     12,
+     24
+    ]
+   },
+   "mean_time": 34.797222222222224,
+   "bear_med": 4.6,
+   "bear_p90": 121.8,
+   "dist_med": 10.7,
+   "dist_p90": 75.5,
+   "right_n": 46,
+   "bearc_med": 1.45,
+   "bearc_p90": 28.8,
+   "distc_med": 5.25,
+   "distc_p90": 38.5,
+   "bearc_ok": 41,
+   "distc_ok": 37,
+   "bear_ok": 43,
+   "dist_ok": 40,
+   "both_ok": 36
+  },
+  "rep_own_explore": {
+   "label": "own memory, pre-built + explore",
+   "n": 80,
+   "success": 36,
+   "within150": 36,
+   "claimed": 67,
+   "false_claims": 23,
+   "causes": {
+    "wrong_target": 23,
+    "report_error": 8,
+    "not_found": 13
+   },
+   "falls": 2,
+   "by_kind": {
+    "object": [
+     24,
+     56
+    ],
+    "relation": [
+     12,
+     24
+    ]
+   },
+   "mean_time": 34.46388888888889,
+   "bear_med": 15.7,
+   "bear_p90": 154.3,
+   "dist_med": 17.599999999999998,
+   "dist_p90": 115.19999999999999,
+   "right_n": 44,
+   "bearc_med": 2.6500000000000004,
+   "bearc_p90": 39.8,
+   "distc_med": 5.8,
+   "distc_p90": 35.9,
+   "bearc_ok": 38,
+   "distc_ok": 39,
+   "bear_ok": 39,
+   "dist_ok": 42,
+   "both_ok": 36
+  },
+  "rep_cold_safeexplore": {
+   "label": "cold start + safe explore",
+   "n": 80,
+   "success": 37,
+   "within150": 37,
+   "claimed": 64,
+   "false_claims": 18,
+   "causes": {
+    "not_found": 16,
+    "wrong_target": 18,
+    "report_error": 8,
+    "navigation": 1
+   },
+   "falls": 0,
+   "by_kind": {
+    "object": [
+     26,
+     56
+    ],
+    "relation": [
+     11,
+     24
+    ]
+   },
+   "mean_time": 38.483783783783785,
+   "bear_med": 4.9,
+   "bear_p90": 156.8,
+   "dist_med": 12.649999999999999,
+   "dist_p90": 103.60000000000001,
+   "right_n": 46,
+   "bearc_med": 2.35,
+   "bearc_p90": 19.7,
+   "distc_med": 6.5,
+   "distc_p90": 37.1,
+   "bearc_ok": 42,
+   "distc_ok": 39,
+   "bear_ok": 45,
+   "dist_ok": 42,
+   "both_ok": 37
+  }
+ }
+}

@@ -64,3 +64,20 @@ History of the GT-label tier (same 20 tasks): 150 s, first runner: 10-15/20 (001
 candidates, edge-based viewpoints, line of sight, per-candidate drive budget (1 m criterion): 18/20, 20/20 -> report
 criterion with the relaxed stopping rule: 20/20, 20/20. With perfect object knowledge the navigation side of
 semantic-instruction navigation is solved on both apartments; what remains is the dog's own memory.
+
+## Own-memory campaign, official report criterion (2026-12-14)
+
+Frozen procedure, both task sets (orig + set2), both scenes; 20 tasks per run; `python3 scripts/semnav_report.py`
+regenerates the table (`docs/semnav/campaign_report.json`). Full report: `docs/semnav/report_2026-12-14.html`.
+
+| config | 0016 orig | 0013 orig | 0016 set2 | 0013 set2 | pooled | false claims | not found | report err | nav |
+|---|---|---|---|---|---|---|---|---|---|
+| GT labels (upper bound) | 20 | 20 | 20 | 20 | 80/80 | 0 | 0 | 0 | 0 |
+| own memory, pre-built | 9 | 9 | 9 | 9 | 36/80 | 15 | 19 | 10 | 0 |
+| pre-built + explore | 9 | 11 | 9 | 7 | 36/80 | 23 | 13 | 8 | 0 |
+| cold start + safe explore | 8 | 9 | 10 | 10 | 37/80 | 18 | 16 | 8 | 1 |
+
+All successes within 150 s. Correct-target report errors (pooled): median 1.4–2.7 deg / 5–6 cm, p90 20–40 deg / 36–38 cm.
+Per class (3 own configs pooled, object tasks): chair 22/24, cabinet 15/24, plant 10/24 (14 wrong target), lamp 8/24
+(8 wrong, 8 report error), table 6/18, TV 0/12 and toilet 0/12 (never in memory). Exploration adds false claims
+without adding successes; cold start + safe explore matches pre-built memory with 0 falls.
