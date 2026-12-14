@@ -5,6 +5,7 @@
   gpuq submit [opts] -- CMD...   same, detached (returns the job id at once; output in gpu_queue/logs/<id>.log)
   gpuq status                    running / queued / recent jobs, GPU memory
   gpuq cancel ID                 remove a queued job (or kill a running one)
+  gpuq adopt PID --vram GB [...]   register a process started outside gpuq so it is scheduled around
 
 options: --name NAME  --vram GB (declared peak VRAM, required)  --priority N (higher first, default 0)
          --est MIN (expected runtime, minutes; short jobs may fill gaps)  --class exclusive|heavy|light
@@ -235,6 +236,20 @@ def main():
         subprocess.Popen(args, stdout=open(log, "a"), stderr=subprocess.STDOUT, start_new_session=True,
                          stdin=subprocess.DEVNULL)
         print(log)
+    elif c == "adopt":
+        # register a process that was started outside gpuq (e.g. before gpuq existed) so the scheduler counts it:
+        # gpuq adopt PID --vram GB [--exclusive|--class C] [--name N] [--est M] -- (no command)
+        pid = int(sys.argv[2])
+        if not alive(pid):
+            sys.exit(f"gpuq: pid {pid} not alive")
+        o, _ = parse(sys.argv[3:] + ["--", "adopted"])
+        jid = time.strftime("%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
+        j = dict(id=jid, name=o["name"] or f"pid{pid}", cmd=[f"(adopted pid {pid})"], cwd=os.getcwd(),
+                 vram=o["vram"], priority=o["priority"], est=o["est"], **{"class": o["cls"]}, status="running",
+                 submit=now(), client=None, pid=pid, start=now() - WARMUP_S, end=None, log=None)
+        with Locked():
+            save(j)
+        print(f"gpuq: adopted pid {pid} as {jid} ({o['cls']}, {o['vram']:g} GB)")
     elif c == "cancel":
         jid = sys.argv[2]
         with Locked():

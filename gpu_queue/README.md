@@ -60,3 +60,10 @@ computes continuously is `heavy`, simulator evaluations are `exclusive`.
 
 Typical declarations: semantic-navigation run (Isaac Sim ~8 GB + perception node ~6-8 GB) `--vram 18 --exclusive`;
 PointNav run `--vram 10 --exclusive`; SAM 3 masks `--vram 10`; Grounding DINO + SAM2 + CLIP benchmark `--vram 10`.
+
+## Processes started outside gpuq
+
+A GPU process started before gpuq existed (or by hand) is invisible to the class rules (its memory is still counted via
+nvidia-smi). Register it so the scheduler plans around it until it exits:
+
+    gpu_queue/gpuq adopt PID --vram 18 --exclusive --name semnav-current
