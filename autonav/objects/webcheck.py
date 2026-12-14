@@ -162,19 +162,30 @@ def colour(k):
     return (int(r), int(g), int(b))
 
 
-def build(scene, methods, n_photos=120):
+def build(scene, methods, n_photos=120, web_dir="web", label=None):
     sc = Scene(scene)
-    out = os.path.join(OUT, "web", scene)
+    label = label or scene
+    out = os.path.join(OUT, web_dir, label)
     os.makedirs(os.path.join(out, "scenes"), exist_ok=True)
     # 3DGS -> viewer frame
-    ply = os.path.join(os.path.dirname(sc.c["labels"]), "3dgs_compressed.ply")
-    pos, scale, rgb, alpha, q = decode(ply)
-    pos_w = pos * np.array([-1, -1, 1])
-    qz = np.array([[0.0, 0.0, 0.0, 1.0]])  # 180 deg about z
-    qx = np.array([[np.cos(-np.pi / 4), np.sin(-np.pi / 4), 0.0, 0.0]])  # -90 deg about x
-    q_v = qmul(np.repeat(qx, len(q), 0), qmul(np.repeat(qz, len(q), 0), q))
-    pos_v = to_viewer(pos_w)
-    write_splat(os.path.join(out, "scenes", "scene.splat"), pos_v, scale, rgb, alpha, q_v)
+    if scene.startswith("i"):  # iPhone: the scene's own trained .splat (ARKit frame = viewer frame), copied as is
+        from autonav.objects.iphone import ark_to_world, meta, world_to_ark
+        im = meta(scene)
+        src = os.path.join(im["job"], "scene.splat")
+        shutil.copy(src, os.path.join(out, "scenes", "scene.splat"))
+        dt = np.dtype([("pos", "<f4", 3), ("scale", "<f4", 3), ("rgba", "u1", 4), ("rot", "u1", 4)])
+        pos = np.fromfile(src, dt)["pos"].astype(np.float64)
+        pos_w = ark_to_world(pos, im)
+        tv = lambda P: world_to_ark(P, im)  # noqa: E731
+    else:
+        ply = os.path.join(os.path.dirname(sc.c["labels"]), "3dgs_compressed.ply")
+        pos, scale, rgb, alpha, q = decode(ply)
+        pos_w = pos * np.array([-1, -1, 1])
+        qz = np.array([[0.0, 0.0, 0.0, 1.0]])  # 180 deg about z
+        qx = np.array([[np.cos(-np.pi / 4), np.sin(-np.pi / 4), 0.0, 0.0]])  # -90 deg about x
+        q_v = qmul(np.repeat(qx, len(q), 0), qmul(np.repeat(qz, len(q), 0), q))
+        write_splat(os.path.join(out, "scenes", "scene.splat"), to_viewer(pos_w), scale, rgb, alpha, q_v)
+        tv = to_viewer
     d, _ = cKDTree(sc.points).query(pos_w, k=1, distance_upper_bound=0.5)
     print(f"[{scene}] {len(pos)} gaussians; median distance to the fused surface {np.median(d[np.isfinite(d)]):.3f} m "
           f"({np.mean(d < 0.04):.0%} within 4 cm)")
@@ -182,11 +193,11 @@ def build(scene, methods, n_photos=120):
     gd, gi = tree.query(pos_w, k=1, distance_upper_bound=0.04)
     near = np.isfinite(gd)
     lab = np.load(os.path.join(sc.c["out"], "l0", "structure.npz"))["label"]
-    gts = [g for g in load_gt(sc.c["labels"]) if g["layer"] in ("L1", "L2")]
+    gts = [g for g in load_gt(sc.c["labels"]) if g["layer"] in ("L1", "L2")] if sc.c["labels"] else []
     cam = sc.T[:, :3, 3]
     look = sc.T[0, :3, 2]
-    home = to_viewer(cam.mean(0)).round(3).tolist()
-    lookv = to_viewer(look).round(3).tolist()
+    home = np.asarray(tv(cam.mean(0))).round(3).tolist()
+    lookv = (np.asarray(tv(cam[0] + look)) - np.asarray(tv(cam[0]))).round(3).tolist()
     for m in methods:
         J = json.load(open(os.path.join(sc.c["out"], m, "objects.json")))["objects"]
         zp = os.path.join(sc.c["out"], m, "objects_points.npz")
@@ -230,13 +241,13 @@ def build(scene, methods, n_photos=120):
             st = o.get("layer") == "structure"
             X = sc.points[ids]
             lo_w, hi_w = (np.percentile(X, 2, 0), np.percentile(X, 98, 0)) if len(X) else (np.zeros(3), np.zeros(3))
-            C = to_viewer(np.array([[x, y, z] for x in (lo_w[0], hi_w[0]) for y in (lo_w[1], hi_w[1]) for z in (lo_w[2], hi_w[2])]))
+            C = tv(np.array([[x, y, z] for x in (lo_w[0], hi_w[0]) for y in (lo_w[1], hi_w[1]) for z in (lo_w[2], hi_w[2])]))
             label = o.get("label") or "(未命名)"
             zh = o.get("label_zh") or sc.vocab.get(label, {}).get("zh", "")
             best = max(((iou3d(lo_w, hi_w, g["lo"], g["hi"]), g) for g in gts), key=lambda t: t[0], default=(0, None))
             layer = o.get("layer") if o.get("layer") in ("L1", "L2", "structure") else (pred_layer(to_class(o.get("label"))) or "-")
             rec = dict(id=oid, label=label, label_zh=zh, level="structure" if st else layer, layer=layer,
-                       src_id=o.get("id"), views=int(o.get("n_frames", 0) or 0), center=to_viewer((lo_w + hi_w) / 2).round(3).tolist(),
+                       src_id=o.get("id"), views=int(o.get("n_frames", 0) or 0), center=np.asarray(tv((lo_w + hi_w) / 2)).round(3).tolist(),
                        bbox=dict(min=C.min(0).round(3).tolist(), max=C.max(0).round(3).tolist()),
                        size=(hi_w - lo_w).round(3).tolist(), gaussian_count=int((objbin == oid).sum()),
                        support=o.get("support", "none") or "none",
@@ -268,7 +279,7 @@ def build(scene, methods, n_photos=120):
                 cv2.imwrite(os.path.join(od, "cards", name), bgr, [cv2.IMWRITE_JPEG_QUALITY, 82])
                 files.append(dict(file=f"objects/{m}/cards/{name}", frame=int(f), visible_points=int(mk.sum())))
             cards[str(oid)] = files
-        json.dump(dict(scene=f"scene_{scene}", method=m, objects=objs), open(os.path.join(od, "objects.json"), "w"))
+        json.dump(dict(scene=f"scene_{label}", method=m, objects=objs), open(os.path.join(od, "objects.json"), "w"))
         json.dump(pal, open(os.path.join(od, "palette.json"), "w"))
         json.dump(cards, open(os.path.join(od, "cards.json"), "w"))
         # photos
@@ -313,16 +324,44 @@ def build(scene, methods, n_photos=120):
     tpl = os.path.join(os.path.dirname(__file__), "web")
     for fn in ("objects.html", "photos.html", "annot.js"):
         t = open(os.path.join(tpl, fn)).read()
-        t = t.replace("__SCENE__", scene).replace("__HOME__", ",".join(map(str, home))).replace("__LOOK__", ",".join(map(str, lookv)))
+        if web_dir != "web":  # iPhone pages: default method O3d, switch O3d / O3n
+            t = t.replace('get("method") || "o3"', 'get("method") || "o3d"')
+            t = t.replace('<a id="m-o3" href="#">O3（默认）</a> · <a id="m-s2" href="#">S2（对照）</a> · <a id="m-o3d" href="#">O3d（植物修复后）</a>',
+                          '<a id="m-o3d" href="#">O3d（默认）</a> · <a id="m-o3n" href="#">O3n（VLM 补名）</a><a id="m-o3" hidden></a><a id="m-s2" hidden></a>')
+            t = t.replace('document.getElementById("m-o3d").href = relink("o3d");',
+                          'document.getElementById("m-o3d").href = relink("o3d");\n      document.getElementById("m-o3n").href = relink("o3n");')
+            t = t.replace('{ s2: "S2", o3d: "O3d" }[METHOD] || "O3"', '{ s2: "S2", o3d: "O3d", o3n: "O3n" }[METHOD] || "O3"')
+            t = t.replace('"方法 " + (METHOD === "s2" ? "S2" : "O3")', '"方法 " + METHOD.toUpperCase()')
+        if web_dir != "web" and fn == "annot.js":  # iPhone pages: scene field scene_<id>_<method> (apart from v4.4's)
+            t = t.replace('var SCENE = "scene___SCENE__";', 'var SCENE = "scene___SCENE___" + METHOD;')
+        t = t.replace("__SCENE__", label).replace("__HOME__", ",".join(map(str, home))).replace("__LOOK__", ",".join(map(str, lookv)))
         open(os.path.join(out, fn), "w").write(t)
     return home, lookv
+
+
+def main_iphone(keys, methods):
+    links = []
+    for k in keys:
+        lab = k[1:]
+        ms = [m for m in methods if os.path.exists(os.path.join(OUT, k, m, "objects.json"))]
+        home, look = build(k, ms, web_dir="web_iphone", label=lab)
+        links.append(f'<li>{lab}: <a href="{lab}/objects.html?scene=scenes/scene.splat&home={",".join(map(str, home))}&look={",".join(map(str, look))}">3D 物体页</a> · '
+                     f'<a href="{lab}/photos.html">照片页</a>（O3n：链接后加 &amp;method=o3n / ?method=o3n）</li>')
+    open(os.path.join(OUT, "web_iphone", "index.html"), "w").write(
+        '<!doctype html><meta charset="utf-8"><title>iPhone 场景 · 新方法判读</title><body style="font:15px system-ui;margin:24px">'
+        "<h2>iPhone 场景 · 新方法（O3d / O3n）人工判读</h2><ul>" + "".join(links) + "</ul>"
+        "<p>默认 O3d；标注按场景+方法分别保存在浏览器里（scene 字段 scene_&lt;场景&gt;_&lt;方法&gt;，与 v4.4 的标注分开），用“导出标注 JSON”保存。</p></body>")
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--scenes", nargs="+", default=["0016h", "0013h"])
     ap.add_argument("--methods", nargs="+", default=["o3", "s2", "o3d"])
+    ap.add_argument("--iphone", nargs="*", help="iPhone scene keys (i2103 i1811 ib95) -> outputs/objects/web_iphone")
     a = ap.parse_args()
+    if a.iphone is not None:
+        main_iphone(a.iphone or ["i2103", "i1811", "ib95"], ["o3d", "o3n"])
+        return
     links = []
     for s in a.scenes:
         home, look = build(s, a.methods)

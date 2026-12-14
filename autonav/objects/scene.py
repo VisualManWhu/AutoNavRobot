@@ -41,11 +41,17 @@ for _k in ("0016", "0013", "0016h", "0013h"):
     SCENES[_k + "g"] = dict(SCENES[_k], sam3=f"outputs/objects/gtmask/{_k}")
 
 
+# iPhone LiDAR captures (autonav/objects/iphone.py prepare): no InteriorGS GT
+for _k in ("i2103", "i1811", "ib95"):
+    SCENES[_k] = dict(sid=_k, igs=None, kf=f"outputs/objects/iphone/{_k}/kf", sam3=f"outputs/objects/iphone/{_k}/sam3",
+                      s2=f"outputs/objects/iphone/{_k}/s2/objects.json", m2="")
+
+
 def cfg(scene):
     c = dict(SCENES[scene])
     for k in ("kf", "sam3", "s2", "m2"):
         c[k] = os.path.join(ROOT, c[k])
-    c["labels"] = os.path.join(ROOT, "data/InteriorGS", c["igs"], "labels.json")
+    c["labels"] = os.path.join(ROOT, "data/InteriorGS", c["igs"], "labels.json") if c.get("igs") else None
     c["out"] = os.path.join(OUT, scene)
     return c
 

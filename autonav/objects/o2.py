@@ -123,7 +123,7 @@ def main():
         js.append(d)
         pz[str(k)] = o["pts"]
     # falsification precision (GT used for evaluation only)
-    gts = [g for g in load_gt(sc.c["labels"]) if g["layer"] in ("L1", "L2")]
+    gts = [g for g in load_gt(sc.c["labels"]) if g["layer"] in ("L1", "L2")] if sc.c["labels"] else []  # iPhone: no GT
 
     def gt_of(h):
         """smallest GT box (+0.1 m) containing the hypothesis centre, or -1"""

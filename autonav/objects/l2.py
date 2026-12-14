@@ -221,6 +221,8 @@ class L2:
                  hull_shapes=False, mask_split=False, hanging=False, depth_layer=False):
         self.sc, self.log = sc, log
         self.depth_layer = depth_layer
+        # simulation depth: 0 = beyond range (free space); iPhone LiDAR: 0 = no confident return (unknown)
+        self.invalid_unknown = sc.scene.startswith("i")
         self.hull_shapes, self.mask_split, self.hanging = hull_shapes, mask_split, hanging
         self.split_stats, self.hang_stats = Counter(), Counter()
         self.F = Frames(sc)
@@ -430,6 +432,8 @@ class L2:
                 inr &= zo > zb + 0.04
             sup = inr
             vio = ~occ & ~sup
+            if self.invalid_unknown:  # LiDAR: no depth = low confidence / no return, not "seen through"
+                vio &= D > 0
             n = int(sup.sum() + vio.sum())
             if n < 15 or occ.mean() > 0.7:
                 continue

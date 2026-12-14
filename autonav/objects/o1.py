@@ -445,8 +445,8 @@ def main():
         log(f"shape completion: {grown} unmasked surface points added to L1 objects (geodesic <= {GROW} m)")
     # judge the judge: do the two sides belong to the same GT object (majority of points, GT point assignment)?
     from autonav.objects.eval_obj import assign_points, load_gt
-    gts = load_gt(sc.c["labels"])
-    own = assign_points(sc.points, gts)
+    gts = load_gt(sc.c["labels"]) if sc.c["labels"] else []
+    own = assign_points(sc.points, gts) if gts else np.full(len(sc.points), -1)
     for d in decisions:
         ga = [Counter(own[pair_pts[f"{d['id']}_{x}"]].tolist()).most_common(1)[0] for x in "ab"]
         d["gt"] = [(gts[g]["label"] if g >= 0 else "none", g, round(n / len(pair_pts[f"{d['id']}_{x}"]), 2)) for (g, n), x in zip(ga, "ab")]
