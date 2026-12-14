@@ -48,6 +48,7 @@
     #card .x { float: right; cursor: pointer; }
     #panel .v { font-size: 11px; padding: 1px 5px; margin: 0 0 0 2px; }
     #panel .row.ok { border-left: 3px solid #3c6; } #panel .row.wrong { border-left: 3px solid #e44; }
+    #panel .row.fragment { border-left: 3px solid #fb3; }
     #panel a { color: #9cf; }
   </style>
 </head>
@@ -148,8 +149,9 @@
                               : ((o.layer || "") + " · " + sz + " m" + (showGt && o.gt ? " · 真值 " + o.gt.label : ""));
           d.innerHTML = '<span class="sw" style="background:' + col + '"></span>' +
             '<span>' + (newIds[o.id] ? '<b style="color:#fc6">新</b> ' : "") + o.id + " " + (o.label_zh || o.label) + (ann && ann.correct ? " → " + ann.correct : "") + '</span><span class="meta">' + meta + "</span>" +
-            '<button class="v vok" title="正确">对</button><button class="v vwrong" title="错误，可填正确类别">错</button>';
+            '<button class="v vok" title="正确">对</button><button class="v vfrag" title="类别对，但只是某个物体的一部分（碎片）">碎片</button><button class="v vwrong" title="错误，可填正确类别">错</button>';
           d.querySelector(".vok").onclick = function (e) { e.stopPropagation(); R3DAnnot.setVerdict(o.id, "ok"); render(); };
+          d.querySelector(".vfrag").onclick = function (e) { e.stopPropagation(); R3DAnnot.setVerdict(o.id, "fragment"); render(); };
           d.querySelector(".vwrong").onclick = function (e) {
             e.stopPropagation();
             var c = prompt("正确类别是什么？（不是物体可写“无”，可留空）", "");

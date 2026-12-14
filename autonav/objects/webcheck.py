@@ -242,18 +242,18 @@ def build(scene, methods, n_photos=120, web_dir="web", label=None):
             X = sc.points[ids]
             lo_w, hi_w = (np.percentile(X, 2, 0), np.percentile(X, 98, 0)) if len(X) else (np.zeros(3), np.zeros(3))
             C = tv(np.array([[x, y, z] for x in (lo_w[0], hi_w[0]) for y in (lo_w[1], hi_w[1]) for z in (lo_w[2], hi_w[2])]))
-            label = o.get("label") or "(未命名)"
-            zh = o.get("label_zh") or sc.vocab.get(label, {}).get("zh", "")
+            olab = o.get("label") or "(未命名)"  # (not `label`: that is the page / scene name)
+            zh = o.get("label_zh") or sc.vocab.get(olab, {}).get("zh", "")
             best = max(((iou3d(lo_w, hi_w, g["lo"], g["hi"]), g) for g in gts), key=lambda t: t[0], default=(0, None))
             layer = o.get("layer") if o.get("layer") in ("L1", "L2", "structure") else (pred_layer(to_class(o.get("label"))) or "-")
-            rec = dict(id=oid, label=label, label_zh=zh, level="structure" if st else layer, layer=layer,
+            rec = dict(id=oid, label=olab, label_zh=zh, level="structure" if st else layer, layer=layer,
                        src_id=o.get("id"), views=int(o.get("n_frames", 0) or 0), center=np.asarray(tv((lo_w + hi_w) / 2)).round(3).tolist(),
                        bbox=dict(min=C.min(0).round(3).tolist(), max=C.max(0).round(3).tolist()),
                        size=(hi_w - lo_w).round(3).tolist(), gaussian_count=int((objbin == oid).sum()),
                        support=o.get("support", "none") or "none",
                        gt=(dict(label=best[1]["label"], iou=round(best[0], 2)) if best[1] is not None and best[0] > 0 else None))
             objs.append(rec)
-            key = ("结构:" + label) if st else label
+            key = ("结构:" + olab) if st else olab
             pal.setdefault(key, "#%02x%02x%02x" % colour(len(pal) + 1))
             sel = np.zeros(len(sc.points), bool)
             sel[ids] = True
@@ -327,10 +327,10 @@ def build(scene, methods, n_photos=120, web_dir="web", label=None):
         if web_dir != "web":  # iPhone pages: default method O3d, switch O3d / O3n
             t = t.replace('get("method") || "o3"', 'get("method") || "o3d"')
             t = t.replace('<a id="m-o3" href="#">O3（默认）</a> · <a id="m-s2" href="#">S2（对照）</a> · <a id="m-o3d" href="#">O3d（植物修复后）</a>',
-                          '<a id="m-o3d" href="#">O3d（默认）</a> · <a id="m-o3n" href="#">O3n（VLM 补名）</a><a id="m-o3" hidden></a><a id="m-s2" hidden></a>')
+                          '<a id="m-o3d" href="#">O3d（默认）</a> · <a id="m-o3n" href="#">O3n（VLM 补名）</a> · <a id="m-o3f" href="#">O3f（碎片合并）</a><a id="m-o3" hidden></a><a id="m-s2" hidden></a>')
             t = t.replace('document.getElementById("m-o3d").href = relink("o3d");',
-                          'document.getElementById("m-o3d").href = relink("o3d");\n      document.getElementById("m-o3n").href = relink("o3n");')
-            t = t.replace('{ s2: "S2", o3d: "O3d" }[METHOD] || "O3"', '{ s2: "S2", o3d: "O3d", o3n: "O3n" }[METHOD] || "O3"')
+                          'document.getElementById("m-o3d").href = relink("o3d");\n      document.getElementById("m-o3n").href = relink("o3n");\n      document.getElementById("m-o3f").href = relink("o3f");')
+            t = t.replace('{ s2: "S2", o3d: "O3d" }[METHOD] || "O3"', '{ s2: "S2", o3d: "O3d", o3n: "O3n", o3f: "O3f" }[METHOD] || "O3"')
             t = t.replace('"方法 " + (METHOD === "s2" ? "S2" : "O3")', '"方法 " + METHOD.toUpperCase()')
         if web_dir != "web" and fn == "annot.js":  # iPhone pages: scene field scene_<id>_<method> (apart from v4.4's)
             t = t.replace('var SCENE = "scene___SCENE__";', 'var SCENE = "scene___SCENE___" + METHOD;')
@@ -360,7 +360,7 @@ def main():
     ap.add_argument("--iphone", nargs="*", help="iPhone scene keys (i2103 i1811 ib95) -> outputs/objects/web_iphone")
     a = ap.parse_args()
     if a.iphone is not None:
-        main_iphone(a.iphone or ["i2103", "i1811", "ib95"], ["o3d", "o3n"])
+        main_iphone(a.iphone or ["i2103", "i1811", "ib95"], ["o3d", "o3n", "o3f"])
         return
     links = []
     for s in a.scenes:

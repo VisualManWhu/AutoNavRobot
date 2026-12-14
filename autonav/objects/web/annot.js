@@ -43,9 +43,9 @@
       inp.click();
     },
     summary: function () {
-      var ok = 0, wrong = 0;
-      for (var k in A.objects) { if (A.objects[k].verdict === "ok") ok++; else wrong++; }
-      return "已标注：对 " + ok + "，错 " + wrong + "，漏检 " + A.misses.length;
+      var ok = 0, wrong = 0, frag = 0;
+      for (var k in A.objects) { var v = A.objects[k].verdict; if (v === "ok") ok++; else if (v === "fragment") frag++; else wrong++; }
+      return "已标注：对 " + ok + "，碎片 " + frag + "，错 " + wrong + "，漏检 " + A.misses.length;
     }
   };
 })();
