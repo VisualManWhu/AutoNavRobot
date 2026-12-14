@@ -90,7 +90,7 @@ def save(j):
 def reap(js):
     for j in js:
         if j["status"] == "running" and not alive(j.get("pid")):
-            j["status"], j["end"] = "lost", now()
+            j["status"], j["end"] = ("ended" if j.get("client") is None else "lost"), now()
             save(j)
         if j["status"] == "queued" and not alive(j.get("client")):
             j["status"], j["end"] = "abandoned", now()
